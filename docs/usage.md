@@ -48,7 +48,7 @@ This guide explains how to install and use Ravel from the CLI, including common 
     - Works on running, done, and failed jobs. Queued jobs show a "not started" message.
     - Output is written to `~/.ravel/logs/<job_id>.log` and streamed directly from that file.
 11. Clear jobs:
-    - `ravel clear` (clears queued jobs)
+    - `ravel clear` (clears queued jobs; dependencies between the remaining jobs are kept)
     - `ravel clear --all` (clears all jobs)
 12. Stop a running job:
     - `ravel stop <job_id>`
