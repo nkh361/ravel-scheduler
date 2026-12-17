@@ -10,10 +10,12 @@ from ravel.cli import main as cli_main
 from ravel.daemon import _gpu_env, job_log_path, run_once
 from ravel.store import (
     add_job,
+    clear_jobs,
     clear_jobs_for_tests,
     get_job,
     get_job_deps,
     list_jobs,
+    list_ready_jobs,
     list_recent_jobs,
     mark_blocked_jobs_due_to_failed_deps,
     set_job_finished,
@@ -811,3 +813,139 @@ def test_job_process_receives_cuda_visible_devices(monkeypatch, tmp_path):
     assert envs[0]["CUDA_VISIBLE_DEVICES"] == expected
     assert envs[0]["NVIDIA_VISIBLE_DEVICES"] == expected
     assert envs[0]["CUDA_DEVICE_ORDER"] == "PCI_BUS_ID"
+
+
+def _clear_env(monkeypatch, tmp_path):
+    monkeypatch.setenv("RAVEL_NO_GPU", "1")
+    monkeypatch.setenv("RAVEL_TEST_MODE", "1")
+    monkeypatch.setenv("RAVEL_DB_PATH", str(tmp_path / "ravel.db"))
+    clear_jobs_for_tests()
+
+
+def _make_running(job_id):
+    assert try_claim_job(job_id, [0])
+
+
+def _make_done(job_id):
+    _make_running(job_id)
+    set_job_finished(job_id, "done", 0, "", "")
+
+
+def test_clear_jobs_keeps_deps_of_jobs_not_cleared(monkeypatch, tmp_path):
+    _clear_env(monkeypatch, tmp_path)
+
+    upstream = add_job(["echo", "a"], gpus=0)
+    finished_dep = add_job(["echo", "b"], gpus=0, depends_on=[upstream])
+    _make_done(upstream)
+    _make_done(finished_dep)
+
+    running = add_job(["echo", "c"], gpus=0)
+    _make_running(running)
+    waiting = add_job(["echo", "d"], gpus=0, depends_on=[running])
+
+    deleted = clear_jobs(["done"])
+
+    assert deleted == 2
+    assert get_job(upstream) is None
+    assert get_job(finished_dep) is None
+    # The edge between two jobs that were not cleared must survive...
+    assert get_job_deps(waiting) == [running]
+    # ...so the waiting job is still held back by its running dependency.
+    assert waiting not in [j["id"] for j in list_ready_jobs()]
+    assert get_job(waiting)["status"] == "queued"
+
+
+def test_clear_jobs_removes_edges_of_cleared_jobs(monkeypatch, tmp_path):
+    _clear_env(monkeypatch, tmp_path)
+
+    done = add_job(["echo", "a"], gpus=0)
+    _make_done(done)
+    dependent = add_job(["echo", "b"], gpus=0, depends_on=[done])
+
+    clear_jobs(["queued"])
+
+    assert get_job(dependent) is None
+    assert get_job(done)["status"] == "done"
+    import sqlite3
+    with sqlite3.connect(str(tmp_path / "ravel.db")) as conn:
+        rows = conn.execute("SELECT job_id, depends_on FROM job_deps").fetchall()
+    assert rows == []
+
+
+def test_clear_jobs_blocks_dependents_of_unfinished_cleared_jobs(monkeypatch, tmp_path):
+    _clear_env(monkeypatch, tmp_path)
+
+    stopped = add_job(["echo", "a"], gpus=0)
+    _make_running(stopped)
+    set_job_finished(stopped, "stopped", -1, "", "terminated by user")
+    dependent = add_job(["echo", "b"], gpus=0, depends_on=[stopped])
+
+    clear_jobs(["stopped"])
+
+    job = get_job(dependent)
+    assert job["status"] == "blocked"
+    assert "cleared" in job["stderr"]
+    assert dependent not in [j["id"] for j in list_ready_jobs()]
+
+
+def test_clear_jobs_dependent_of_cleared_done_job_stays_ready(monkeypatch, tmp_path):
+    _clear_env(monkeypatch, tmp_path)
+
+    done = add_job(["echo", "a"], gpus=0)
+    _make_done(done)
+    dependent = add_job(["echo", "b"], gpus=0, depends_on=[done])
+
+    clear_jobs(["done"])
+
+    assert get_job(dependent)["status"] == "queued"
+    assert dependent in [j["id"] for j in list_ready_jobs()]
+
+
+def test_clear_jobs_empty_statuses_deletes_nothing(monkeypatch, tmp_path):
+    _clear_env(monkeypatch, tmp_path)
+
+    a = add_job(["echo", "a"], gpus=0)
+    b = add_job(["echo", "b"], gpus=0, depends_on=[a])
+
+    assert clear_jobs([]) == 0
+    assert get_job(a) is not None
+    assert get_job_deps(b) == [a]
+
+
+def test_clear_jobs_accepts_generator(monkeypatch, tmp_path):
+    _clear_env(monkeypatch, tmp_path)
+
+    queued = add_job(["echo", "a"], gpus=0)
+    done = add_job(["echo", "b"], gpus=0)
+    _make_done(done)
+
+    assert clear_jobs(s for s in ["queued"]) == 1
+    assert get_job(queued) is None
+    assert get_job(done) is not None
+
+
+def test_clear_all_jobs_removes_everything(monkeypatch, tmp_path):
+    _clear_env(monkeypatch, tmp_path)
+
+    a = add_job(["echo", "a"], gpus=0)
+    add_job(["echo", "b"], gpus=0, depends_on=[a])
+
+    assert clear_jobs() == 2
+    assert list_jobs() == []
+
+
+def test_cli_clear_queued_keeps_other_deps(monkeypatch, tmp_path):
+    _clear_env(monkeypatch, tmp_path)
+
+    running = add_job(["echo", "a"], gpus=0)
+    _make_running(running)
+    blocked_by_running = add_job(["echo", "b"], gpus=0, depends_on=[running])
+    _make_running(blocked_by_running)  # simulate a dependent that already started
+    extra = add_job(["echo", "c"], gpus=0)
+
+    result = CliRunner().invoke(cli_main, ["clear", "--queued"])
+
+    assert result.exit_code == 0
+    assert "Cleared 1 queued jobs" in result.output
+    assert get_job(extra) is None
+    assert get_job_deps(blocked_by_running) == [running]

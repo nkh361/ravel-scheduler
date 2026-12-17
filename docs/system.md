@@ -34,7 +34,7 @@ Key fields:
 3. `gpus` (int): Number of GPUs requested.
 4. `priority` (int): Higher runs first.
 5. `memory_tag` (string): Used with `RAVEL_MEMORY_LIMITS`.
-6. `status` (string): `queued`, `running`, `done`, `failed`, `blocked`, `stopped`.
+6. `status` (string): `queued`, `running`, `done`, `failed`, `blocked`, `stopped`. A queued job becomes `blocked` when a dependency fails or is blocked, or when a dependency is cleared before it finished successfully.
 7. `created_at`, `started_at`, `finished_at` (timestamps).
 8. `gpus_assigned` (json): List of GPU indices assigned.
 9. `returncode`, `stdout`, `stderr`.

@@ -351,16 +351,59 @@ def clear_jobs_for_tests() -> None:
 
 
 def clear_jobs(statuses: Optional[Iterable[str]] = None) -> int:
+    """Delete jobs, all of them if ``statuses`` is None, else those in ``statuses``.
+
+    Only dependency edges that touch a deleted job are removed. A surviving
+    queued job that depended on a deleted job which had not finished
+    successfully can never become ready, so it is marked ``blocked``. Without
+    that, the dropped edge would make it look ready (see list_ready_jobs).
+    """
     with _connect() as conn:
-        if statuses:
-            placeholders = ",".join("?" for _ in statuses)
-            result = conn.execute(
-                f"DELETE FROM jobs WHERE status IN ({placeholders})",
-                list(statuses),
-            )
-        else:
+        if statuses is None:
+            conn.execute("DELETE FROM job_deps")
             result = conn.execute("DELETE FROM jobs")
-        conn.execute("DELETE FROM job_deps")
+            return result.rowcount if result.rowcount is not None else 0
+
+        statuses = list(statuses)
+        if not statuses:
+            return 0
+
+        placeholders = ",".join("?" for _ in statuses)
+        conn.execute("DROP TABLE IF EXISTS temp._cleared_jobs")
+        conn.execute(
+            f"""
+            CREATE TEMP TABLE _cleared_jobs AS
+            SELECT id, status FROM jobs WHERE status IN ({placeholders})
+            """,
+            statuses,
+        )
+        conn.execute(
+            """
+            UPDATE jobs
+            SET status = 'blocked',
+                stderr = 'dependency was cleared before it completed'
+            WHERE status = 'queued'
+              AND id NOT IN (SELECT id FROM _cleared_jobs)
+              AND EXISTS (
+                SELECT 1
+                FROM job_deps d
+                JOIN _cleared_jobs c ON c.id = d.depends_on
+                WHERE d.job_id = jobs.id
+                  AND c.status != 'done'
+              )
+            """
+        )
+        conn.execute(
+            """
+            DELETE FROM job_deps
+            WHERE job_id IN (SELECT id FROM _cleared_jobs)
+               OR depends_on IN (SELECT id FROM _cleared_jobs)
+            """
+        )
+        result = conn.execute(
+            "DELETE FROM jobs WHERE id IN (SELECT id FROM _cleared_jobs)"
+        )
+        conn.execute("DROP TABLE temp._cleared_jobs")
     return result.rowcount if result.rowcount is not None else 0
 
 
