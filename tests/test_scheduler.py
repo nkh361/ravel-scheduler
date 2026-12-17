@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 import threading
 import time
@@ -949,3 +950,184 @@ def test_cli_clear_queued_keeps_other_deps(monkeypatch, tmp_path):
     assert "Cleared 1 queued jobs" in result.output
     assert get_job(extra) is None
     assert get_job_deps(blocked_by_running) == [running]
+
+
+# --- get_free_gpus -------------------------------------------------------
+
+import pytest
+
+from ravel import utils
+from ravel.utils import get_free_gpus
+
+
+@pytest.fixture
+def fake_smi(monkeypatch):
+    """Pretend nvidia-smi is installed and returns the given CSV rows."""
+    monkeypatch.delenv("RAVEL_NO_GPU", raising=False)
+    monkeypatch.delenv("RAVEL_GPU_MAX_UTIL", raising=False)
+    monkeypatch.delenv("RAVEL_GPU_MAX_MEMORY", raising=False)
+    monkeypatch.setattr(utils, "_warned", set(), raising=False)
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/nvidia-smi")
+    calls = []
+
+    def set_rows(*rows):
+        def check_output(cmd, **kwargs):
+            calls.append(cmd)
+            return ("\n".join(rows) + "\n").encode()
+
+        monkeypatch.setattr(subprocess, "check_output", check_output)
+        return calls
+
+    return set_rows
+
+
+# index, utilization %, memory.used MiB, memory.total MiB
+IDLE = "{i}, 0, 300, 24576"
+
+
+def test_free_gpus_idle_gpus_returned_in_order(fake_smi):
+    fake_smi(IDLE.format(i=0), IDLE.format(i=1), IDLE.format(i=2))
+    assert get_free_gpus(2) == [0, 1]
+
+
+def test_free_gpus_low_util_high_memory_is_not_free(fake_smi):
+    # 5% utilization but 23 GB of 24 GB used: the case from the issue.
+    fake_smi("0, 5, 23552, 24576", IDLE.format(i=1))
+    assert get_free_gpus(1) == [1]
+
+
+def test_free_gpus_high_util_is_not_free(fake_smi):
+    fake_smi("0, 95, 300, 24576", IDLE.format(i=1))
+    assert get_free_gpus(1) == [1]
+
+
+def test_free_gpus_all_busy_returns_empty(fake_smi):
+    fake_smi("0, 95, 20000, 24576", "1, 5, 23552, 24576")
+    assert get_free_gpus(1) == []
+
+
+def test_free_gpus_not_enough_returns_empty(fake_smi):
+    fake_smi(IDLE.format(i=0), "1, 95, 300, 24576")
+    assert get_free_gpus(2) == []
+
+
+def test_free_gpus_excludes_reserved(fake_smi):
+    fake_smi(IDLE.format(i=0), IDLE.format(i=1), IDLE.format(i=2))
+    assert get_free_gpus(2, reserved={0}) == [1, 2]
+    assert get_free_gpus(1, reserved={0, 1, 2}) == []
+
+
+def test_free_gpus_zero_requested_returns_empty(fake_smi):
+    calls = fake_smi(IDLE.format(i=0))
+    assert get_free_gpus(0) == []
+    assert calls == []  # no need to ask nvidia-smi
+
+
+def test_free_gpus_thresholds_configurable(fake_smi, monkeypatch):
+    fake_smi("0, 30, 300, 24576", "1, 0, 9000, 24576")  # 30% util; ~37% memory
+    assert get_free_gpus(1) == []
+    monkeypatch.setenv("RAVEL_GPU_MAX_UTIL", "50")
+    assert get_free_gpus(1) == [0]
+    monkeypatch.setenv("RAVEL_GPU_MAX_UTIL", "20")
+    monkeypatch.setenv("RAVEL_GPU_MAX_MEMORY", "40")
+    assert get_free_gpus(1) == [1]
+
+
+def test_free_gpus_invalid_threshold_uses_default(fake_smi, monkeypatch):
+    fake_smi("0, 30, 300, 24576")
+    monkeypatch.setenv("RAVEL_GPU_MAX_UTIL", "lots")
+    assert get_free_gpus(1) == []
+
+
+def test_free_gpus_na_utilization_falls_back_to_memory(fake_smi):
+    fake_smi("0, [N/A], 300, 24576", "1, [N/A], 23552, 24576")
+    assert get_free_gpus(2) == []
+    assert get_free_gpus(1) == [0]
+
+
+def test_free_gpus_nothing_verifiable_is_not_free(fake_smi):
+    fake_smi("0, [N/A], [N/A], [N/A]")
+    assert get_free_gpus(1) == []
+
+
+def test_free_gpus_malformed_line_skipped(fake_smi):
+    fake_smi("garbage", IDLE.format(i=1))
+    assert get_free_gpus(1) == [1]
+
+
+def test_free_gpus_nvidia_smi_error_returns_empty(fake_smi, monkeypatch):
+    fake_smi()
+
+    def boom(cmd, **kwargs):
+        raise subprocess.CalledProcessError(9, cmd)
+
+    monkeypatch.setattr(subprocess, "check_output", boom)
+    assert get_free_gpus(1) == []
+
+
+def test_free_gpus_nvidia_smi_timeout_returns_empty(fake_smi, monkeypatch):
+    fake_smi()
+
+    def hang(cmd, **kwargs):
+        assert kwargs.get("timeout")
+        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+
+    monkeypatch.setattr(subprocess, "check_output", hang)
+    assert get_free_gpus(1) == []
+
+
+def test_free_gpus_without_nvidia_smi_uses_mock_and_respects_reserved(monkeypatch):
+    monkeypatch.delenv("RAVEL_NO_GPU", raising=False)
+    monkeypatch.setattr(utils, "_warned", set(), raising=False)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    assert get_free_gpus(2) == [0, 1]
+    assert get_free_gpus(2, reserved={0, 1}) == [2, 3]
+
+
+def test_free_gpus_no_gpu_mode_zero_requested(monkeypatch):
+    monkeypatch.setenv("RAVEL_NO_GPU", "1")
+    assert get_free_gpus(0) == []
+
+
+def test_daemon_waits_when_all_gpus_busy(fake_smi, monkeypatch, tmp_path):
+    monkeypatch.setenv("RAVEL_TEST_MODE", "1")
+    monkeypatch.setenv("RAVEL_DB_PATH", str(tmp_path / "ravel.db"))
+    monkeypatch.setenv("RAVEL_STATE_DIR", str(tmp_path))
+    clear_jobs_for_tests()
+    fake_smi("0, 5, 23552, 24576")
+
+    started = []
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: started.append(cmd))
+
+    job_id = add_job(["python", "train.py"], gpus=1)
+    assert run_once(inline=True) is False
+    assert started == []
+    assert get_job(job_id)["status"] == "queued"
+
+
+def test_daemon_runs_cpu_job_without_reserving_gpus(fake_smi, monkeypatch, tmp_path):
+    monkeypatch.setenv("RAVEL_TEST_MODE", "1")
+    monkeypatch.setenv("RAVEL_DB_PATH", str(tmp_path / "ravel.db"))
+    monkeypatch.setenv("RAVEL_STATE_DIR", str(tmp_path))
+    clear_jobs_for_tests()
+    fake_smi(IDLE.format(i=0))
+
+    envs = []
+
+    class FakeProc:
+        def __init__(self, cmd, **kwargs):
+            self.pid = 1
+            envs.append(kwargs["env"])
+
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: FakeProc(cmd, **kw))
+
+    job_id = add_job(["python", "prep.py"], gpus=0)
+    run_once(inline=True)
+
+    job = get_job(job_id)
+    assert job["status"] == "done"
+    assert job["gpus_assigned"] == []
+    assert envs[0]["CUDA_VISIBLE_DEVICES"] == ""

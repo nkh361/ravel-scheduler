@@ -94,15 +94,21 @@ Ravel is configured by environment variables.
 2. `RAVEL_DB_PATH`
    - SQLite database path (defaults to `~/.ravel/ravel.db`).
 3. `RAVEL_NO_GPU`
-   - If `1`, bypass GPU checks (useful on CPU-only machines).
+   - If `1`, bypass GPU checks (useful on CPU-only machines). Machines without `nvidia-smi` behave this way automatically, with a one-time warning.
 4. `RAVEL_MAX_WORKERS`
    - Max concurrent jobs.
 5. `RAVEL_MEMORY_LIMITS`
    - Comma-delimited limits for `--memory-tag` (example: `large=1,medium=2`).
+6. `RAVEL_GPU_MAX_UTIL`
+   - A GPU counts as free only below this utilization percent (default `20`).
+7. `RAVEL_GPU_MAX_MEMORY`
+   - A GPU counts as free only below this percent of its memory in use (default `20`).
 
 ## Troubleshooting
 1. Daemon says running but jobs do not start:
-   - Check GPU availability or set `RAVEL_NO_GPU=1` to test.
+   - Run `nvidia-smi`: a GPU must be below `RAVEL_GPU_MAX_UTIL` utilization and `RAVEL_GPU_MAX_MEMORY` memory use to count as free. Processes outside ravel count too.
+   - Check the daemon log (`~/.ravel/daemon.log`) for `nvidia-smi failed` warnings.
+   - Set `RAVEL_NO_GPU=1` to test scheduling without GPU checks.
 2. Nothing appears in `ravel dash`:
    - Verify the daemon is running and that the same `RAVEL_DB_PATH` is used.
 3. Stuck jobs:
