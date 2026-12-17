@@ -1,6 +1,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import time
 
@@ -8,7 +9,7 @@ from click.testing import CliRunner
 
 from ravel.cli import _collect_submit_jobs, _parse_submit_line
 from ravel.cli import main as cli_main
-from ravel.daemon import _gpu_env, job_log_path, run_once
+from ravel.daemon import _gpu_env, _run_job, job_log_path, run_once
 from ravel.store import (
     add_job,
     clear_jobs,
@@ -20,8 +21,15 @@ from ravel.store import (
     list_recent_jobs,
     mark_blocked_jobs_due_to_failed_deps,
     set_job_finished,
+    set_job_pid,
     try_claim_job,
 )
+
+
+def _finish(job_id, status, returncode, stdout, stderr):
+    """Give a queued job a final status, going through 'running' like the daemon does."""
+    assert try_claim_job(job_id, [])
+    assert set_job_finished(job_id, status, returncode, stdout, stderr)
 
 
 def _make_fake_proc_factory(calls):
@@ -200,7 +208,7 @@ def test_blocked_dependency(monkeypatch, tmp_path):
     job_a = add_job(["echo", "a"], gpus=1)
     job_b = add_job(["echo", "b"], gpus=1, depends_on=[job_a])
 
-    set_job_finished(job_a, "failed", 1, "", "boom")
+    _finish(job_a, "failed", 1, "", "boom")
     mark_blocked_jobs_due_to_failed_deps()
 
     assert get_job(job_b)["status"] == "blocked"
@@ -215,8 +223,8 @@ def test_recent_jobs_filter(monkeypatch, tmp_path):
 
     job_a = add_job(["echo", "a"], gpus=1)
     job_b = add_job(["echo", "b"], gpus=1)
-    set_job_finished(job_a, "done", 0, "", "")
-    set_job_finished(job_b, "failed", 2, "", "fail")
+    _finish(job_a, "done", 0, "", "")
+    _finish(job_b, "failed", 2, "", "fail")
 
     failed_jobs = list_recent_jobs(10, statuses=["failed"])
     done_jobs = list_recent_jobs(10, statuses=["done"])
@@ -259,7 +267,7 @@ def test_retry_failed_job_queues_new_job(monkeypatch, tmp_path):
     clear_jobs_for_tests()
 
     job_id = add_job(["echo", "hello"], gpus=2, priority=5, memory_tag="large")
-    set_job_finished(job_id, "failed", 1, "", "error")
+    _finish(job_id, "failed", 1, "", "error")
 
     result = CliRunner().invoke(cli_main, ["retry", job_id, "--no-wait"])
 
@@ -283,7 +291,7 @@ def test_retry_stopped_job_queues_new_job(monkeypatch, tmp_path):
     clear_jobs_for_tests()
 
     job_id = add_job(["echo", "stopped"], gpus=1)
-    set_job_finished(job_id, "stopped", -1, "", "terminated")
+    _finish(job_id, "stopped", -1, "", "terminated")
 
     result = CliRunner().invoke(cli_main, ["retry", job_id, "--no-wait"])
 
@@ -309,7 +317,7 @@ def test_retry_non_retryable_status_does_not_create_job(monkeypatch, tmp_path):
         job_id = add_job(["echo", "x"], gpus=1)
         if finish_args is not None:
             rc, stdout, stderr = finish_args
-            set_job_finished(job_id, status, rc, stdout, stderr)
+            _finish(job_id, status, rc, stdout, stderr)
 
         result = CliRunner().invoke(cli_main, ["retry", job_id, "--no-wait"])
 
@@ -338,7 +346,7 @@ def test_retry_preserves_dependencies(monkeypatch, tmp_path):
 
     dep_id = add_job(["echo", "dep"], gpus=1)
     job_id = add_job(["echo", "main"], gpus=1, depends_on=[dep_id])
-    set_job_finished(job_id, "failed", 1, "", "error")
+    _finish(job_id, "failed", 1, "", "error")
 
     result = CliRunner().invoke(cli_main, ["retry", job_id, "--no-wait"])
 
@@ -360,7 +368,7 @@ def test_retry_job_executes_and_succeeds(monkeypatch, tmp_path):
     monkeypatch.setattr(subprocess, "Popen", _make_fake_proc_factory(calls))
 
     job_id = add_job(["echo", "retry-me"], gpus=1)
-    set_job_finished(job_id, "failed", 1, "", "simulated failure")
+    _finish(job_id, "failed", 1, "", "simulated failure")
 
     result = CliRunner().invoke(cli_main, ["retry", job_id, "--no-wait"])
     assert result.exit_code == 0
@@ -412,7 +420,7 @@ def test_tail_finished_job_shows_log_file(monkeypatch, tmp_path):
     clear_jobs_for_tests()
 
     job_id = add_job(["echo", "hello"], gpus=1)
-    set_job_finished(job_id, "done", 0, "hello world\n", "")
+    _finish(job_id, "done", 0, "hello world\n", "")
 
     log_path = job_log_path(job_id)
     os.makedirs(os.path.dirname(log_path), exist_ok=True)
@@ -433,7 +441,7 @@ def test_tail_finished_job_fallback_to_db(monkeypatch, tmp_path):
     clear_jobs_for_tests()
 
     job_id = add_job(["echo", "stored"], gpus=1)
-    set_job_finished(job_id, "done", 0, "stored output\n", "")
+    _finish(job_id, "done", 0, "stored output\n", "")
 
     result = CliRunner().invoke(cli_main, ["tail", job_id])
 
@@ -601,7 +609,7 @@ def test_timeout_inherited_by_retry(monkeypatch, tmp_path):
     clear_jobs_for_tests()
 
     job_id = add_job(["sleep", "999"], gpus=1, timeout=30)
-    set_job_finished(job_id, "failed", None, "", "timed out after 30s")
+    _finish(job_id, "failed", None, "", "timed out after 30s")
 
     result = CliRunner().invoke(cli_main, ["retry", job_id, "--no-wait"])
     assert result.exit_code == 0
@@ -1131,3 +1139,199 @@ def test_daemon_runs_cpu_job_without_reserving_gpus(fake_smi, monkeypatch, tmp_p
     assert job["status"] == "done"
     assert job["gpus_assigned"] == []
     assert envs[0]["CUDA_VISIBLE_DEVICES"] == ""
+
+
+# --- ravel stop vs. the daemon ------------------------------------------
+
+def _stop_env(monkeypatch, tmp_path):
+    monkeypatch.setenv("RAVEL_NO_GPU", "1")
+    monkeypatch.setenv("RAVEL_TEST_MODE", "1")
+    monkeypatch.setenv("RAVEL_DB_PATH", str(tmp_path / "ravel.db"))
+    monkeypatch.setenv("RAVEL_STATE_DIR", str(tmp_path))
+    clear_jobs_for_tests()
+
+
+def test_set_job_finished_first_write_wins(monkeypatch, tmp_path):
+    _stop_env(monkeypatch, tmp_path)
+    job_id = add_job(["echo", "x"], gpus=1)
+
+    # Not running yet: nothing to finish.
+    assert set_job_finished(job_id, "done", 0, "", "") is False
+    assert get_job(job_id)["status"] == "queued"
+
+    assert try_claim_job(job_id, [0])
+    assert set_job_finished(job_id, "stopped", None, "", "stopped by user") is True
+    assert set_job_finished(job_id, "failed", 1, "", "late") is False
+
+    job = get_job(job_id)
+    assert job["status"] == "stopped"
+    assert job["stderr"] == "stopped by user"
+
+
+def test_set_job_pid_refused_once_job_stopped(monkeypatch, tmp_path):
+    _stop_env(monkeypatch, tmp_path)
+    job_id = add_job(["echo", "x"], gpus=1)
+    assert try_claim_job(job_id, [0])
+    assert set_job_pid(job_id, 111) is True
+
+    set_job_finished(job_id, "stopped", None, "", "stopped by user")
+    assert set_job_pid(job_id, 222) is False
+    assert get_job(job_id)["pid"] is None
+
+
+def test_stop_during_run_stays_stopped_and_does_not_retry(monkeypatch, tmp_path):
+    """End to end: a real process, a real daemon worker thread, and `ravel stop`."""
+    _stop_env(monkeypatch, tmp_path)
+    job_id = add_job(["sleep", "30"], gpus=1, max_retries=2)
+    assert try_claim_job(job_id, [0])
+
+    worker = threading.Thread(target=_run_job, args=(job_id, [0]))
+    worker.start()
+    deadline = time.time() + 10
+    while not get_job(job_id)["pid"] and time.time() < deadline:
+        time.sleep(0.02)
+    assert get_job(job_id)["pid"], "worker never started the process"
+
+    # Run `ravel stop` in its own process, as in real use. In-process (CliRunner)
+    # the CLI would share a parent with the worker's child, and psutil's wait()
+    # could reap the exit status before Popen.wait() does, which then reports 0.
+    result = subprocess.run(
+        [sys.executable, "-c", "from ravel.cli import main; main()", "stop", job_id],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    worker.join(timeout=15)
+
+    assert not worker.is_alive()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"Stopped {job_id}" in result.stdout
+    job = get_job(job_id)
+    assert job["status"] == "stopped"
+    assert job["stderr"] == "stopped by user"
+    assert job["returncode"] == -15  # SIGTERM, recorded by the worker
+    assert len(list_jobs()) == 1, "a stopped job must not be auto-retried"
+
+
+def test_worker_records_output_of_stopped_job(monkeypatch, tmp_path):
+    _stop_env(monkeypatch, tmp_path)
+    job_id = add_job(["python", "train.py"], gpus=1, max_retries=1)
+
+    class FakeProc:
+        def __init__(self, cmd, **kwargs):
+            self.pid = 4242
+            self._log = kwargs["stdout"]
+
+        def wait(self, timeout=None):
+            self._log.write("epoch 1\n")
+            # `ravel stop` lands while the process is running.
+            set_job_finished(job_id, "stopped", None, "", "stopped by user")
+            return -15
+
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: FakeProc(cmd, **kw))
+    run_once(inline=True)
+
+    job = get_job(job_id)
+    assert job["status"] == "stopped"
+    assert job["returncode"] == -15
+    assert job["stdout"] == "epoch 1\n"
+    assert len(list_jobs()) == 1
+
+
+def test_stop_before_process_starts(monkeypatch, tmp_path):
+    _stop_env(monkeypatch, tmp_path)
+    job_id = add_job(["python", "train.py"], gpus=1)
+    assert try_claim_job(job_id, [0])  # claimed, but no PID yet
+
+    result = CliRunner().invoke(cli_main, ["stop", job_id])
+    assert result.exit_code == 0
+    assert "before its process started" in result.output
+    assert get_job(job_id)["status"] == "stopped"
+
+    started = []
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: started.append(cmd))
+    _run_job(job_id, [0])  # the worker picks it up late
+
+    assert started == []
+    assert get_job(job_id)["status"] == "stopped"
+
+
+def test_stop_between_popen_and_pid_kills_process(monkeypatch, tmp_path):
+    _stop_env(monkeypatch, tmp_path)
+    job_id = add_job(["python", "train.py"], gpus=1, max_retries=1)
+    assert try_claim_job(job_id, [0])
+    killed = []
+
+    class FakeProc:
+        def __init__(self, cmd, **kwargs):
+            self.pid = 4242
+            # `ravel stop` lands after the process starts but before its PID is saved.
+            set_job_finished(job_id, "stopped", None, "", "stopped by user")
+
+        def kill(self):
+            killed.append(self.pid)
+
+        def wait(self, timeout=None):
+            return -9
+
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: FakeProc(cmd, **kw))
+    _run_job(job_id, [0])
+
+    assert killed == [4242]
+    job = get_job(job_id)
+    assert job["status"] == "stopped"
+    assert job["returncode"] == -9
+    assert len(list_jobs()) == 1
+
+
+def test_stop_reports_job_finished_in_the_meantime(monkeypatch, tmp_path):
+    _stop_env(monkeypatch, tmp_path)
+    job_id = add_job(["echo", "x"], gpus=1)
+    assert try_claim_job(job_id, [0])
+
+    import ravel.store as store
+    real_get_job = store.get_job
+    calls = {"n": 0}
+
+    def get_job_then_finish(jid):
+        job = real_get_job(jid)
+        calls["n"] += 1
+        if calls["n"] == 1:
+            # The daemon finishes the job right after `stop` reads it.
+            set_job_finished(jid, "done", 0, "", "")
+        return job
+
+    monkeypatch.setattr(store, "get_job", get_job_then_finish)
+    result = CliRunner().invoke(cli_main, ["stop", job_id])
+
+    assert "already finished (status=done)" in result.output
+    assert real_get_job(job_id)["status"] == "done"
+
+
+def test_stop_reports_when_process_cannot_be_ended(monkeypatch, tmp_path):
+    _stop_env(monkeypatch, tmp_path)
+    job_id = add_job(["echo", "x"], gpus=1)
+    assert try_claim_job(job_id, [0])
+    set_job_pid(job_id, 4242)
+
+    import psutil
+
+    def denied(pid):
+        raise psutil.AccessDenied(pid)
+
+    monkeypatch.setattr(psutil, "Process", denied)
+    result = CliRunner().invoke(cli_main, ["stop", job_id])
+
+    assert result.exit_code == 1
+    assert "kill -9 4242" in result.output
+    assert get_job(job_id)["status"] == "stopped"
+
+
+def test_stop_job_that_is_not_running(monkeypatch, tmp_path):
+    _stop_env(monkeypatch, tmp_path)
+    job_id = add_job(["echo", "x"], gpus=1)
+
+    result = CliRunner().invoke(cli_main, ["stop", job_id])
+
+    assert "is not running (status=queued)" in result.output
+    assert get_job(job_id)["status"] == "queued"

@@ -309,12 +309,18 @@ def set_job_assigned_gpus(job_id: str, gpus_assigned: List[int]) -> None:
             (json.dumps(gpus_assigned), job_id),
         )
 
-def set_job_pid(job_id: str, pid: int) -> None:
+def set_job_pid(job_id: str, pid: int) -> bool:
+    """Record a running job's PID.
+
+    Returns False if the job is no longer running (e.g. ``ravel stop`` marked
+    it stopped before its process started); the caller should kill the process.
+    """
     with _connect() as conn:
-        conn.execute(
-            "UPDATE jobs SET pid = ? WHERE id = ?",
+        result = conn.execute(
+            "UPDATE jobs SET pid = ? WHERE id = ? AND status = 'running'",
             (pid, job_id),
         )
+    return result.rowcount == 1
 
 
 def set_job_finished(
@@ -323,10 +329,16 @@ def set_job_finished(
     returncode: Optional[int],
     stdout: str,
     stderr: str,
-) -> None:
+) -> bool:
+    """Move a running job to a final status.
+
+    Only applies while the job is still ``running``, so ``ravel stop`` and the
+    daemon can't overwrite each other: whoever writes first wins. Returns True
+    if this call set the status, False if the job had already finished.
+    """
     finished_at = datetime.now().isoformat(timespec="seconds")
     with _connect() as conn:
-        conn.execute(
+        result = conn.execute(
             """
             UPDATE jobs
             SET status = ?,
@@ -335,9 +347,24 @@ def set_job_finished(
                 stdout = ?,
                 stderr = ?,
                 pid = NULL
-            WHERE id = ?
+            WHERE id = ? AND status = 'running'
             """,
             (status, finished_at, returncode, stdout, stderr, job_id),
+        )
+    return result.rowcount == 1
+
+
+def set_stopped_job_exit(job_id: str, returncode: Optional[int], stdout: str) -> None:
+    """Record the exit code and output of a job that ``ravel stop`` already marked stopped."""
+    with _connect() as conn:
+        conn.execute(
+            """
+            UPDATE jobs
+            SET returncode = ?,
+                stdout = ?
+            WHERE id = ? AND status = 'stopped'
+            """,
+            (returncode, stdout, job_id),
         )
 
 
