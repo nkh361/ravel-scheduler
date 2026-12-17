@@ -1635,3 +1635,243 @@ def test_daemon_crash_and_restart_adopts_running_job(monkeypatch, tmp_path):
     assert job["returncode"] == 0
     assert "finished" in job["stdout"]
     assert len(list_jobs()) == 1  # no retry
+
+
+# --- Worker slots ---------------------------------------------------------
+
+def test_running_jobs_not_double_counted_against_max_workers(monkeypatch, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setenv("RAVEL_NO_GPU", "1")
+    monkeypatch.setenv("RAVEL_TEST_MODE", "1")
+    monkeypatch.setenv("RAVEL_DB_PATH", str(tmp_path / "ravel.db"))
+    monkeypatch.setenv("RAVEL_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("RAVEL_MAX_WORKERS", "2")
+    clear_jobs_for_tests()
+
+    release = threading.Event()
+    started = []
+
+    class BlockingProc:
+        def __init__(self, cmd, **kwargs):
+            self.pid = 4242
+            started.append(_user_cmd(cmd))
+
+        def wait(self, timeout=None):
+            release.wait(10)
+            return 0
+
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: BlockingProc(cmd, **kw))
+    executor = ThreadPoolExecutor(max_workers=2)
+    active = set()
+    try:
+        first = add_job(["echo", "a"], gpus=1)
+        assert run_once(executor=executor, active_futures=active)
+        assert _wait_until(lambda: len(started) == 1, timeout=5)
+
+        # One job running out of two workers: the second must start now.
+        second = add_job(["echo", "b"], gpus=1)
+        assert run_once(executor=executor, active_futures=active)
+        assert _wait_until(lambda: len(started) == 2, timeout=5)
+        assert get_job(second)["status"] == "running"
+
+        # Both workers busy: a third job waits.
+        third = add_job(["echo", "c"], gpus=1)
+        assert not run_once(executor=executor, active_futures=active)
+        assert get_job(third)["status"] == "queued"
+    finally:
+        release.set()
+        executor.shutdown(wait=True)
+
+    assert get_job(first)["status"] == "done"
+    assert get_job(second)["status"] == "done"
+
+
+# --- Output storage (#18) -------------------------------------------------
+
+from ravel.store import OUTPUT_TAIL_BYTES, count_jobs_by_status, read_log_tail
+
+
+def _output_env(monkeypatch, tmp_path):
+    monkeypatch.setenv("RAVEL_NO_GPU", "1")
+    monkeypatch.setenv("RAVEL_TEST_MODE", "1")
+    monkeypatch.setenv("RAVEL_DB_PATH", str(tmp_path / "ravel.db"))
+    monkeypatch.setenv("RAVEL_STATE_DIR", str(tmp_path))
+    clear_jobs_for_tests()
+    os.makedirs(tmp_path / "logs", exist_ok=True)
+
+
+def _big_log(path, lines=20000):
+    with open(path, "w") as f:
+        for i in range(lines):
+            f.write(f"step {i:06d} loss=0.123456\n")
+
+
+def test_read_log_tail_small_log_is_returned_whole(tmp_path):
+    path = tmp_path / "small.log"
+    path.write_text("one\ntwo\n")
+    assert read_log_tail(str(path)) == "one\ntwo\n"
+
+
+def test_read_log_tail_missing_file(tmp_path):
+    assert read_log_tail(str(tmp_path / "nope.log")) == ""
+
+
+def test_read_log_tail_large_log_keeps_only_the_end(tmp_path):
+    path = tmp_path / "big.log"
+    _big_log(path)
+    size = os.path.getsize(path)
+    assert size > 4 * OUTPUT_TAIL_BYTES
+
+    tail = read_log_tail(str(path))
+
+    note, rest = tail.split("\n", 1)
+    assert note.startswith("[... ") and str(path) in note
+    omitted = int(note.split()[1])
+    assert omitted + len(rest.encode()) == size  # nothing lost or duplicated
+    assert len(rest.encode()) <= OUTPUT_TAIL_BYTES
+    assert rest.startswith("step ")  # starts on a whole line
+    assert rest.endswith("step 019999 loss=0.123456\n")
+
+
+def test_read_log_tail_handles_split_multibyte_characters(tmp_path):
+    path = tmp_path / "utf8.log"
+    path.write_text("é" * OUTPUT_TAIL_BYTES + "\nlast line ✓\n", encoding="utf-8")
+    tail = read_log_tail(str(path))
+    assert tail.endswith("last line ✓\n")
+    assert "\ufffd" not in tail.split("\n", 1)[1]
+
+
+def test_daemon_stores_only_output_tail(monkeypatch, tmp_path):
+    _output_env(monkeypatch, tmp_path)
+
+    class ChattyProc:
+        def __init__(self, cmd, **kwargs):
+            self.pid = 4242
+            self._log = kwargs["stdout"]
+
+        def wait(self, timeout=None):
+            for i in range(20000):
+                self._log.write(f"step {i:06d} loss=0.123456\n")
+            self._log.flush()
+            return 0
+
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: ChattyProc(cmd, **kw))
+    job_id = add_job(["python", "train.py"], gpus=1)
+    run_once(inline=True)
+
+    job = get_job(job_id)
+    assert job["status"] == "done"
+    assert len(job["stdout"].encode()) < OUTPUT_TAIL_BYTES + 200
+    assert job["stdout"].startswith("[... ")
+    assert job["stdout"].endswith("step 019999 loss=0.123456\n")
+    # The full output is still on disk.
+    with open(job_log_path(job_id)) as f:
+        assert f.read().startswith("step 000000")
+
+
+def test_list_queries_do_not_load_output(monkeypatch, tmp_path):
+    _output_env(monkeypatch, tmp_path)
+    job_id = add_job(["echo", "x"], gpus=1)
+    _finish(job_id, "done", 0, "some output\n", "")
+    queued = add_job(["echo", "y"], gpus=1)
+
+    for jobs in (list_jobs(), list_jobs(["done"]), list_recent_jobs(5), list_recent_jobs(5, ["done"])):
+        assert jobs and all("stdout" not in j for j in jobs)
+        assert all("stderr" in j and "status" in j for j in jobs)
+    assert [j["id"] for j in list_ready_jobs()] == [queued]
+    assert "stdout" not in list_ready_jobs()[0]
+    assert get_job(job_id)["stdout"] == "some output\n"
+
+
+def test_count_jobs_by_status(monkeypatch, tmp_path):
+    _output_env(monkeypatch, tmp_path)
+    add_job(["echo", "a"], gpus=1)
+    add_job(["echo", "b"], gpus=1)
+    done = add_job(["echo", "c"], gpus=1)
+    _finish(done, "done", 0, "", "")
+
+    assert count_jobs_by_status() == {"queued": 2, "done": 1}
+
+
+def test_migration_trims_output_stored_by_older_versions(monkeypatch, tmp_path):
+    _output_env(monkeypatch, tmp_path)
+    big = add_job(["echo", "big"], gpus=1)
+    small = add_job(["echo", "small"], gpus=1)
+    huge_output = "".join(f"line {i}\n" for i in range(100000))
+    import sqlite3
+    with sqlite3.connect(str(tmp_path / "ravel.db")) as conn:
+        conn.execute("UPDATE jobs SET stdout = ? WHERE id = ?", (huge_output, big))
+        conn.execute("UPDATE jobs SET stdout = 'short\n' WHERE id = ?", (small,))
+        conn.execute("UPDATE meta SET value = '4' WHERE key = 'schema_version'")
+
+    trimmed = get_job(big)["stdout"]  # first connection runs the migration
+
+    assert len(trimmed.encode()) < OUTPUT_TAIL_BYTES + 300
+    assert trimmed.startswith("[... earlier output not stored; full log: ")
+    assert f"/logs/{big}.log]" in trimmed
+    assert trimmed.endswith("line 99999\n")
+    assert get_job(small)["stdout"] == "short\n"
+
+
+def test_clear_removes_log_files_of_cleared_jobs_only(monkeypatch, tmp_path):
+    _output_env(monkeypatch, tmp_path)
+    queued = add_job(["echo", "q"], gpus=1)
+    done = add_job(["echo", "d"], gpus=1)
+    _finish(done, "done", 0, "", "")
+    for job_id in (queued, done):
+        with open(job_log_path(job_id), "w") as f:
+            f.write("log\n")
+    runner.write_exit_code(job_exit_path(queued), 0)
+
+    clear_jobs(["queued"])
+    assert not os.path.exists(job_log_path(queued))
+    assert not os.path.exists(job_exit_path(queued))
+    assert os.path.exists(job_log_path(done))
+
+    clear_jobs()
+    assert not os.path.exists(job_log_path(done))
+
+
+def test_tail_streams_full_log_not_stored_tail(monkeypatch, tmp_path):
+    _output_env(monkeypatch, tmp_path)
+    job_id = add_job(["echo", "x"], gpus=1)
+    _big_log(job_log_path(job_id))
+    _finish(job_id, "done", 0, read_log_tail(job_log_path(job_id)), "")
+
+    result = CliRunner().invoke(cli_main, ["tail", job_id])
+
+    assert result.output.startswith("step 000000")
+    assert result.output.endswith("step 019999 loss=0.123456\n")
+
+
+def test_wait_for_job_prints_output_and_returns_for_stopped_job(monkeypatch, tmp_path, capsys):
+    from ravel.cli import _wait_for_job
+
+    _output_env(monkeypatch, tmp_path)
+    job_id = add_job(["echo", "x"], gpus=1)
+    with open(job_log_path(job_id), "w") as f:
+        f.write("[red]not markup[/red]\n")
+    _finish(job_id, "stopped", -15, "", "stopped by user")
+
+    _wait_for_job(job_id)  # used to loop forever on 'stopped'
+
+    out = capsys.readouterr().out
+    assert "[red]not markup[/red]" in out
+    assert "stopped by user" in out
+    assert "Finished" in out
+
+
+def test_web_summary_counts(monkeypatch, tmp_path):
+    _output_env(monkeypatch, tmp_path)
+    from ravel_web.app import create_app
+
+    add_job(["echo", "a"], gpus=1)
+    failed = add_job(["echo", "b"], gpus=1)
+    _finish(failed, "failed", 1, "", "")
+
+    response = create_app().test_client().get("/api/summary")
+
+    assert response.get_json()["counts"] == {
+        "queued": 1, "running": 0, "blocked": 0, "failed": 1, "done": 0,
+    }

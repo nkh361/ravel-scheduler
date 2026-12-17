@@ -1,5 +1,6 @@
 import os
 import shlex
+import sys
 import time
 from typing import Optional
 
@@ -169,6 +170,34 @@ def stop(job_id: str):
         raise SystemExit(1)
 
 
+def _print_job_output(job: dict) -> bool:
+    """Print a job's output, streaming its log file in chunks.
+
+    Falls back to the tail stored in the database if the log file is gone.
+    Returns False if there was nothing to print.
+    """
+    from .store import job_log_path
+
+    try:
+        with open(job_log_path(job["id"]), errors="replace") as f:
+            printed = False
+            while True:
+                chunk = f.read(64 * 1024)
+                if not chunk:
+                    break
+                sys.stdout.write(chunk)
+                printed = True
+            sys.stdout.flush()
+            return printed
+    except FileNotFoundError:
+        pass
+    if job.get("stdout"):
+        sys.stdout.write(job["stdout"])
+        sys.stdout.flush()
+        return True
+    return False
+
+
 def _wait_for_exit(pid: int, pid_created: Optional[float], timeout: float) -> bool:
     deadline = time.time() + timeout
     while procs.is_job_process(pid, pid_created):
@@ -193,13 +222,7 @@ def tail(job_id: str, follow: bool):
     log_path = job_log_path(job_id)
 
     if status in {"done", "failed", "stopped"}:
-        if os.path.exists(log_path):
-            with open(log_path) as f:
-                content = f.read()
-            if content:
-                print(content, end="")
-        elif job.get("stdout"):
-            print(job["stdout"], end="")
+        _print_job_output(job)
         return
 
     if status in {"queued", "blocked"} and not follow:
@@ -224,10 +247,7 @@ def tail(job_id: str, follow: bool):
             return
 
     if not follow:
-        if os.path.exists(log_path):
-            with open(log_path) as f:
-                print(f.read(), end="")
-        else:
+        if not _print_job_output(job):
             console.print(f"[dim]No output yet for {job_id}.[/]")
         return
 
@@ -697,11 +717,10 @@ def _wait_for_job(job_id: str) -> None:
         if not job:
             time.sleep(0.3)
             continue
-        if job["status"] in {"done", "failed"}:
-            if job["stdout"]:
-                console.print(job["stdout"].strip())
+        if job["status"] in {"done", "failed", "stopped"}:
+            _print_job_output(job)
             if job["stderr"]:
-                console.print(f"[red]{job['stderr'].strip()}[/]")
+                console.print(job["stderr"].strip(), style="red", markup=False)
             status = job["status"]
             console.print(f"[bold green]Finished[/] {job_id} — {status}")
             return

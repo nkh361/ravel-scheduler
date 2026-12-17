@@ -48,8 +48,8 @@ This guide explains how to install and use Ravel from the CLI, including common 
     - Works on running, done, and failed jobs. Queued jobs show a "not started" message.
     - Output is written to `~/.ravel/logs/<job_id>.log` and streamed directly from that file.
 11. Clear jobs:
-    - `ravel clear` (clears queued jobs; dependencies between the remaining jobs are kept)
-    - `ravel clear --all` (clears all jobs)
+    - `ravel clear` (clears queued jobs and their log files; dependencies between the remaining jobs are kept)
+    - `ravel clear --all` (clears all jobs and their log files)
 12. Stop a running job:
     - `ravel stop <job_id>`
 13. Retry a failed or stopped job:
@@ -84,7 +84,7 @@ This guide explains how to install and use Ravel from the CLI, including common 
 ## Job Execution Model
 1. Jobs are queued in a shared SQLite database so any terminal can observe them.
 2. A daemon process picks jobs from the queue, assigns GPUs, and runs them. Each job only sees its assigned GPUs (via `CUDA_VISIBLE_DEVICES`), renumbered from 0.
-3. Output is stored in the database and printed when you run without `--no-wait`.
+3. Output is written to `~/.ravel/logs/<job_id>.log` (the database keeps its last 64 KiB) and printed when you run without `--no-wait`.
 
 ## Configuration
 Ravel is configured by environment variables.

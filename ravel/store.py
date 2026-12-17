@@ -23,6 +23,51 @@ def _ensure_state_dir() -> None:
     os.makedirs(_state_dir(), exist_ok=True)
 
 
+def job_log_path(job_id: str) -> str:
+    """The job's live log: its stdout and stderr, merged."""
+    return os.path.join(_state_dir(), "logs", f"{job_id}.log")
+
+
+def job_exit_path(job_id: str) -> str:
+    """Where the job wrapper records the command's exit code (see runner.py)."""
+    return os.path.join(_state_dir(), "logs", f"{job_id}.exit")
+
+
+# Only the end of a job's output is kept in the database (jobs.stdout); the
+# full output stays in the job's log file. This keeps the database small and
+# avoids reading a whole multi-GB training log into memory.
+OUTPUT_TAIL_BYTES = 64 * 1024
+
+
+def truncation_note(omitted_bytes: int, log_path: str) -> str:
+    return f"[... {omitted_bytes} earlier bytes not stored; full log: {log_path}]\n"
+
+
+def read_log_tail(log_path: str, max_bytes: int = OUTPUT_TAIL_BYTES) -> str:
+    """Return at most the last ``max_bytes`` of a log, reading only that much.
+
+    If earlier output was cut off, the result starts with a note saying how
+    much, and where the full log is.
+    """
+    try:
+        with open(log_path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            start = max(0, size - max_bytes)
+            f.seek(start)
+            data = f.read()
+    except OSError:
+        return ""
+    if start == 0:
+        return data.decode("utf-8", errors="replace")
+    # Drop the partial first line (and any split multi-byte character).
+    newline = data.find(b"\n")
+    if 0 <= newline < len(data) - 1:
+        start += newline + 1
+        data = data[newline + 1:]
+    return truncation_note(start, log_path) + data.decode("utf-8", errors="replace")
+
+
 def _connect() -> sqlite3.Connection:
     _ensure_state_dir()
     conn = sqlite3.connect(db_path(), timeout=30)
@@ -43,7 +88,7 @@ def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition
 
 def _init_db(conn: sqlite3.Connection) -> None:
     _ensure_meta_table(conn)
-    _get_schema_version(conn)
+    version = _get_schema_version(conn)
     conn.executescript(
         """
         CREATE TABLE IF NOT EXISTS jobs (
@@ -94,7 +139,23 @@ def _init_db(conn: sqlite3.Connection) -> None:
             ON job_deps(depends_on);
         """
     )
-    _set_schema_version(conn, 4)
+    if version < 5:
+        _trim_stored_output(conn)
+    _set_schema_version(conn, 5)
+
+
+def _trim_stored_output(conn: sqlite3.Connection) -> None:
+    """Older versions stored each job's whole output; keep only its tail."""
+    conn.execute(
+        """
+        UPDATE jobs
+        SET stdout = '[... earlier output not stored; full log: '
+                     || ? || '/logs/' || id || '.log]' || char(10)
+                     || substr(stdout, -?)
+        WHERE length(CAST(stdout AS BLOB)) > ?
+        """,
+        (_state_dir(), OUTPUT_TAIL_BYTES, OUTPUT_TAIL_BYTES),
+    )
 
 
 def _ensure_meta_table(conn: sqlite3.Connection) -> None:
@@ -199,13 +260,33 @@ def get_job_deps(job_id: str) -> List[str]:
     return [row[0] for row in rows]
 
 
-def list_jobs(statuses: Optional[Iterable[str]] = None) -> List[Dict]:
+def _summary_columns(conn: sqlite3.Connection, alias: str = "") -> str:
+    """All job columns except stdout, for queries that list many jobs.
+
+    List views never show a job's output, so there's no need to load it for
+    every row. Use get_job() for a job's full record.
+    """
+    prefix = f"{alias}." if alias else ""
+    columns = [row[1] for row in conn.execute("PRAGMA table_info(jobs)")]
+    return ", ".join(f"{prefix}{c}" for c in columns if c != "stdout")
+
+
+def count_jobs_by_status() -> Dict[str, int]:
     with _connect() as conn:
+        rows = conn.execute("SELECT status, COUNT(*) FROM jobs GROUP BY status").fetchall()
+    return {row[0]: row[1] for row in rows}
+
+
+def list_jobs(statuses: Optional[Iterable[str]] = None) -> List[Dict]:
+    """List jobs without their stored output (see _summary_columns)."""
+    with _connect() as conn:
+        columns = _summary_columns(conn)
         if statuses:
+            statuses = list(statuses)
             placeholders = ",".join("?" for _ in statuses)
             rows = conn.execute(
                 f"""
-                SELECT * FROM jobs
+                SELECT {columns} FROM jobs
                 WHERE status IN ({placeholders})
                 ORDER BY created_at
                 """,
@@ -213,17 +294,20 @@ def list_jobs(statuses: Optional[Iterable[str]] = None) -> List[Dict]:
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT * FROM jobs ORDER BY created_at"
+                f"SELECT {columns} FROM jobs ORDER BY created_at"
             ).fetchall()
     return [_row_to_job(row) for row in rows]
 
 def list_recent_jobs(limit: int = 10, statuses: Optional[Iterable[str]] = None) -> List[Dict]:
+    """List the most recent jobs without their stored output."""
     with _connect() as conn:
+        columns = _summary_columns(conn)
         if statuses:
+            statuses = list(statuses)
             placeholders = ",".join("?" for _ in statuses)
             rows = conn.execute(
                 f"""
-                SELECT * FROM jobs
+                SELECT {columns} FROM jobs
                 WHERE status IN ({placeholders})
                 ORDER BY created_at DESC, rowid DESC
                 LIMIT ?
@@ -232,8 +316,8 @@ def list_recent_jobs(limit: int = 10, statuses: Optional[Iterable[str]] = None) 
             ).fetchall()
         else:
             rows = conn.execute(
-                """
-                SELECT * FROM jobs
+                f"""
+                SELECT {columns} FROM jobs
                 ORDER BY created_at DESC, rowid DESC
                 LIMIT ?
                 """,
@@ -245,8 +329,8 @@ def list_ready_jobs(limit: Optional[int] = None) -> List[Dict]:
     with _connect() as conn:
         limit_sql = f"LIMIT {int(limit)}" if limit else ""
         rows = conn.execute(
-            """
-            SELECT j.*
+            f"""
+            SELECT {_summary_columns(conn, "j")}
             FROM jobs j
             WHERE j.status = 'queued'
               AND NOT EXISTS (
@@ -408,54 +492,76 @@ def clear_jobs(statuses: Optional[Iterable[str]] = None) -> int:
     queued job that depended on a deleted job which had not finished
     successfully can never become ready, so it is marked ``blocked``. Without
     that, the dropped edge would make it look ready (see list_ready_jobs).
-    """
-    with _connect() as conn:
-        if statuses is None:
-            conn.execute("DELETE FROM job_deps")
-            result = conn.execute("DELETE FROM jobs")
-            return result.rowcount if result.rowcount is not None else 0
 
+    The deleted jobs' log and exit files are removed too.
+    """
+    if statuses is not None:
         statuses = list(statuses)
         if not statuses:
             return 0
-
-        placeholders = ",".join("?" for _ in statuses)
-        conn.execute("DROP TABLE IF EXISTS temp._cleared_jobs")
-        conn.execute(
-            f"""
-            CREATE TEMP TABLE _cleared_jobs AS
-            SELECT id, status FROM jobs WHERE status IN ({placeholders})
-            """,
-            statuses,
-        )
-        conn.execute(
-            """
-            UPDATE jobs
-            SET status = 'blocked',
-                stderr = 'dependency was cleared before it completed'
-            WHERE status = 'queued'
-              AND id NOT IN (SELECT id FROM _cleared_jobs)
-              AND EXISTS (
-                SELECT 1
-                FROM job_deps d
-                JOIN _cleared_jobs c ON c.id = d.depends_on
-                WHERE d.job_id = jobs.id
-                  AND c.status != 'done'
-              )
-            """
-        )
-        conn.execute(
-            """
-            DELETE FROM job_deps
-            WHERE job_id IN (SELECT id FROM _cleared_jobs)
-               OR depends_on IN (SELECT id FROM _cleared_jobs)
-            """
-        )
-        result = conn.execute(
-            "DELETE FROM jobs WHERE id IN (SELECT id FROM _cleared_jobs)"
-        )
-        conn.execute("DROP TABLE temp._cleared_jobs")
+    with _connect() as conn:
+        if statuses is None:
+            cleared_ids = [row[0] for row in conn.execute("SELECT id FROM jobs")]
+            conn.execute("DELETE FROM job_deps")
+            result = conn.execute("DELETE FROM jobs")
+        else:
+            cleared_ids, result = _clear_jobs_with_statuses(conn, statuses)
+    _remove_job_files(cleared_ids)
     return result.rowcount if result.rowcount is not None else 0
+
+
+def _remove_job_files(job_ids: Iterable[str]) -> None:
+    for job_id in job_ids:
+        for path in (job_log_path(job_id), job_exit_path(job_id)):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+
+def _clear_jobs_with_statuses(conn: sqlite3.Connection, statuses: List[str]):
+    """Delete jobs in ``statuses`` and their dependency edges; see clear_jobs.
+
+    Returns the deleted job IDs and the DELETE's cursor.
+    """
+    placeholders = ",".join("?" for _ in statuses)
+    conn.execute("DROP TABLE IF EXISTS temp._cleared_jobs")
+    conn.execute(
+        f"""
+        CREATE TEMP TABLE _cleared_jobs AS
+        SELECT id, status FROM jobs WHERE status IN ({placeholders})
+        """,
+        statuses,
+    )
+    cleared_ids = [row[0] for row in conn.execute("SELECT id FROM _cleared_jobs")]
+    conn.execute(
+        """
+        UPDATE jobs
+        SET status = 'blocked',
+            stderr = 'dependency was cleared before it completed'
+        WHERE status = 'queued'
+          AND id NOT IN (SELECT id FROM _cleared_jobs)
+          AND EXISTS (
+            SELECT 1
+            FROM job_deps d
+            JOIN _cleared_jobs c ON c.id = d.depends_on
+            WHERE d.job_id = jobs.id
+              AND c.status != 'done'
+          )
+        """
+    )
+    conn.execute(
+        """
+        DELETE FROM job_deps
+        WHERE job_id IN (SELECT id FROM _cleared_jobs)
+           OR depends_on IN (SELECT id FROM _cleared_jobs)
+        """
+    )
+    result = conn.execute(
+        "DELETE FROM jobs WHERE id IN (SELECT id FROM _cleared_jobs)"
+    )
+    conn.execute("DROP TABLE temp._cleared_jobs")
+    return cleared_ids, result
 
 
 def _row_to_job(row: sqlite3.Row) -> Dict:
