@@ -5,11 +5,22 @@ import sys
 import threading
 import time
 
+import pytest
+
 from click.testing import CliRunner
 
 from ravel.cli import _collect_submit_jobs, _parse_submit_line
 from ravel.cli import main as cli_main
-from ravel.daemon import _gpu_env, _run_job, job_log_path, run_once
+from ravel.daemon import (
+    LOST_JOB_MESSAGE,
+    _gpu_env,
+    _run_job,
+    _watch_adopted_job,
+    job_exit_path,
+    job_log_path,
+    recover_running_jobs,
+    run_once,
+)
 from ravel.store import (
     add_job,
     clear_jobs,
@@ -26,6 +37,27 @@ from ravel.store import (
 )
 
 
+from ravel import procs as ravel_procs
+
+REAL_KILL_TREE = ravel_procs.kill_tree
+
+
+@pytest.fixture(autouse=True)
+def _no_real_group_kills(monkeypatch):
+    """Most tests use fake processes with made-up PIDs: never killpg() those.
+
+    Tests that run real processes restore REAL_KILL_TREE themselves.
+    """
+    killed = []
+    monkeypatch.setattr(ravel_procs, "kill_tree", killed.append)
+    return killed
+
+
+def _user_cmd(cmd):
+    """The job's own command from the wrapper command the daemon spawns."""
+    return list(cmd[cmd.index("--") + 1:]) if "--" in cmd else list(cmd)
+
+
 def _finish(job_id, status, returncode, stdout, stderr):
     """Give a queued job a final status, going through 'running' like the daemon does."""
     assert try_claim_job(job_id, [])
@@ -36,7 +68,7 @@ def _make_fake_proc_factory(calls):
     class FakeProc:
         def __init__(self, cmd, **kwargs):
             self.pid = 12345
-            self._cmd = cmd
+            self._cmd = _user_cmd(cmd)
             self._stdout_file = kwargs.get("stdout")
             self.returncode = 0
 
@@ -61,7 +93,7 @@ def test_job_gets_executed(monkeypatch, tmp_path):
     class FakeProc:
         def __init__(self, cmd, **kwargs):
             self.pid = 12345
-            self._cmd = cmd
+            self._cmd = _user_cmd(cmd)
             self._stdout_file = kwargs.get("stdout")
             self.returncode = 0
 
@@ -95,7 +127,7 @@ def test_priority_fifo_order(monkeypatch, tmp_path):
     class FakeProc:
         def __init__(self, cmd, **kwargs):
             self.pid = 12345
-            self._cmd = cmd
+            self._cmd = _user_cmd(cmd)
             self._stdout_file = kwargs.get("stdout")
             self.returncode = 0
 
@@ -137,7 +169,7 @@ def test_dag_dependency(monkeypatch, tmp_path):
     class FakeProc:
         def __init__(self, cmd, **kwargs):
             self.pid = 12345
-            self._cmd = cmd
+            self._cmd = _user_cmd(cmd)
             self._stdout_file = kwargs.get("stdout")
             self.returncode = 0
 
@@ -174,7 +206,7 @@ def test_memory_tag_limits(monkeypatch, tmp_path):
     class FakeProc:
         def __init__(self, cmd, **kwargs):
             self.pid = 12345
-            self._cmd = cmd
+            self._cmd = _user_cmd(cmd)
             self._stdout_file = kwargs.get("stdout")
             self.returncode = 0
 
@@ -511,7 +543,7 @@ def test_job_output_written_to_log_file(monkeypatch, tmp_path):
     class FakeProc:
         def __init__(self, cmd, **kwargs):
             self.pid = 12345
-            self._cmd = cmd
+            self._cmd = _user_cmd(cmd)
             self._stdout_file = kwargs.get("stdout")
             self.returncode = 0
 
@@ -551,7 +583,7 @@ def test_job_timeout_marks_failed(monkeypatch, tmp_path):
     class FakeProcTimeout:
         def __init__(self, cmd, **kwargs):
             self.pid = 12345
-            self._cmd = cmd
+            self._cmd = _user_cmd(cmd)
             self._stdout_file = kwargs.get("stdout")
             self.returncode = None
 
@@ -584,7 +616,7 @@ def test_job_without_timeout_not_killed(monkeypatch, tmp_path):
     class FakeProc:
         def __init__(self, cmd, **kwargs):
             self.pid = 12345
-            self._cmd = cmd
+            self._cmd = _user_cmd(cmd)
             self._stdout_file = kwargs.get("stdout")
             self.returncode = 0
 
@@ -627,7 +659,7 @@ def _make_fake_proc_fail_factory(calls):
     class FakeProcFail:
         def __init__(self, cmd, **kwargs):
             self.pid = 12345
-            self._cmd = cmd
+            self._cmd = _user_cmd(cmd)
             self._stdout_file = kwargs.get("stdout")
             self.returncode = 1
 
@@ -701,7 +733,7 @@ def test_auto_retry_stops_on_success(monkeypatch, tmp_path):
     class FakeProcFlaky:
         def __init__(self, cmd, **kwargs):
             self.pid = 12345
-            self._cmd = cmd
+            self._cmd = _user_cmd(cmd)
             self._stdout_file = kwargs.get("stdout")
 
         def wait(self, timeout=None):
@@ -739,7 +771,7 @@ def test_auto_retry_on_timeout(monkeypatch, tmp_path):
     class FakeProcTimeout:
         def __init__(self, cmd, **kwargs):
             self.pid = 12345
-            self._cmd = cmd
+            self._cmd = _user_cmd(cmd)
             self._stdout_file = kwargs.get("stdout")
             self.returncode = None
 
@@ -961,8 +993,6 @@ def test_cli_clear_queued_keeps_other_deps(monkeypatch, tmp_path):
 
 
 # --- get_free_gpus -------------------------------------------------------
-
-import pytest
 
 from ravel import utils
 from ravel.utils import get_free_gpus
@@ -1314,12 +1344,11 @@ def test_stop_reports_when_process_cannot_be_ended(monkeypatch, tmp_path):
     assert try_claim_job(job_id, [0])
     set_job_pid(job_id, 4242)
 
-    import psutil
-
     def denied(pid):
-        raise psutil.AccessDenied(pid)
+        raise PermissionError(1, "Operation not permitted")
 
-    monkeypatch.setattr(psutil, "Process", denied)
+    monkeypatch.setattr(ravel_procs, "is_job_process", lambda pid, created: True)
+    monkeypatch.setattr(ravel_procs, "request_stop", denied)
     result = CliRunner().invoke(cli_main, ["stop", job_id])
 
     assert result.exit_code == 1
@@ -1335,3 +1364,274 @@ def test_stop_job_that_is_not_running(monkeypatch, tmp_path):
 
     assert "is not running (status=queued)" in result.output
     assert get_job(job_id)["status"] == "queued"
+
+
+# --- Job wrapper and crash recovery (#17) --------------------------------
+
+from ravel import runner
+
+
+def _wait_until(predicate, timeout=20.0, interval=0.05):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if predicate():
+            return True
+        time.sleep(interval)
+    return predicate()
+
+
+def _run_wrapper(tmp_path, command):
+    exit_path = str(tmp_path / "job.exit")
+    proc = subprocess.run(
+        ravel_procs.wrapper_command(command, exit_path), capture_output=True, text=True
+    )
+    return proc, runner.read_exit_code(exit_path)
+
+
+def test_runner_records_exit_code(tmp_path):
+    proc, recorded = _run_wrapper(tmp_path, [sys.executable, "-c", "import sys; sys.exit(3)"])
+    assert recorded == 3
+    assert proc.returncode == 3
+
+
+def test_runner_records_signal_as_negative(tmp_path):
+    _, recorded = _run_wrapper(
+        tmp_path, [sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"]
+    )
+    assert recorded == -15
+
+
+def test_runner_missing_command_records_127(tmp_path):
+    proc, recorded = _run_wrapper(tmp_path, ["definitely-not-a-real-command-xyz"])
+    assert recorded == 127
+    assert "could not start" in proc.stderr
+
+
+def _recovery_env(monkeypatch, tmp_path):
+    monkeypatch.setenv("RAVEL_NO_GPU", "1")
+    monkeypatch.setenv("RAVEL_TEST_MODE", "1")
+    monkeypatch.setenv("RAVEL_DB_PATH", str(tmp_path / "ravel.db"))
+    monkeypatch.setenv("RAVEL_STATE_DIR", str(tmp_path))
+    clear_jobs_for_tests()
+    os.makedirs(tmp_path / "logs", exist_ok=True)
+
+
+def _running_job(command=("echo", "x"), pid=None, pid_created=None, **kwargs):
+    job_id = add_job(list(command), gpus=1, **kwargs)
+    assert try_claim_job(job_id, [0])
+    if pid is not None:
+        assert set_job_pid(job_id, pid, pid_created)
+    return job_id
+
+
+DEAD_PID = 2**22 + 12345  # above the default pid_max on Linux and macOS
+
+
+def test_recovery_requeues_job_that_never_started(monkeypatch, tmp_path):
+    _recovery_env(monkeypatch, tmp_path)
+    job_id = _running_job()  # claimed, but no PID: daemon died before starting it
+
+    summary = recover_running_jobs(watch=False)
+
+    assert summary["requeued"] == [job_id]
+    job = get_job(job_id)
+    assert job["status"] == "queued"
+    assert job["gpus_assigned"] == []
+    assert job_id in [j["id"] for j in list_ready_jobs()]
+
+
+def test_recovery_finishes_job_from_exit_file(monkeypatch, tmp_path):
+    _recovery_env(monkeypatch, tmp_path)
+    job_id = _running_job(pid=DEAD_PID)
+    runner.write_exit_code(job_exit_path(job_id), 0)
+    with open(job_log_path(job_id), "w") as f:
+        f.write("trained\n")
+
+    summary = recover_running_jobs(watch=False)
+
+    assert summary["finished"] == [job_id]
+    job = get_job(job_id)
+    assert job["status"] == "done"
+    assert job["returncode"] == 0
+    assert job["stdout"] == "trained\n"
+    assert not os.path.exists(job_exit_path(job_id))
+
+
+def test_recovery_failed_exit_file_applies_retry(monkeypatch, tmp_path):
+    _recovery_env(monkeypatch, tmp_path)
+    job_id = _running_job(pid=DEAD_PID, max_retries=1)
+    runner.write_exit_code(job_exit_path(job_id), 2)
+
+    recover_running_jobs(watch=False)
+
+    job = get_job(job_id)
+    assert job["status"] == "failed"
+    assert job["returncode"] == 2
+    retries = [j for j in list_jobs() if j["retried_from"] == job_id]
+    assert len(retries) == 1 and retries[0]["status"] == "queued"
+
+
+def test_recovery_lost_job_marked_failed_and_retried(monkeypatch, tmp_path):
+    _recovery_env(monkeypatch, tmp_path)
+    job_id = _running_job(pid=DEAD_PID, max_retries=1)  # no exit file
+
+    recover_running_jobs(watch=False)
+
+    job = get_job(job_id)
+    assert job["status"] == "failed"
+    assert job["returncode"] is None
+    assert job["stderr"] == LOST_JOB_MESSAGE
+    assert any(j["retried_from"] == job_id for j in list_jobs())
+
+
+def test_recovery_releases_gpus_of_lost_job(monkeypatch, tmp_path):
+    _recovery_env(monkeypatch, tmp_path)
+    _running_job(pid=DEAD_PID)
+    waiting = add_job(["echo", "next"], gpus=1)
+
+    recover_running_jobs(watch=False)
+    started = []
+
+    class FakeProc:
+        def __init__(self, cmd, **kwargs):
+            self.pid = 1
+            started.append(_user_cmd(cmd))
+
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: FakeProc(cmd, **kw))
+    run_once(inline=True)
+
+    assert started == [["echo", "next"]]
+    assert get_job(waiting)["status"] == "done"
+
+
+def test_recovery_does_not_adopt_reused_pid(monkeypatch, tmp_path):
+    _recovery_env(monkeypatch, tmp_path)
+    # Our own PID is alive, but its start time doesn't match the job's record.
+    job_id = _running_job(pid=os.getpid(), pid_created=1.0)
+
+    summary = recover_running_jobs(watch=False)
+
+    assert summary["adopted"] == []
+    assert get_job(job_id)["status"] == "failed"
+
+
+def _spawn_orphan_like(tmp_path, job_id, command):
+    """Start a job through the real wrapper, as a previous daemon would have."""
+    log = open(job_log_path(job_id), "w")
+    proc = ravel_procs.spawn_job(command, job_exit_path(job_id), log, cwd=None, env=dict(os.environ))
+    log.close()
+    assert set_job_pid(job_id, proc.pid, ravel_procs.process_create_time(proc.pid))
+    return proc
+
+
+def test_recovery_adopts_live_job_and_records_its_exit_code(monkeypatch, tmp_path):
+    _recovery_env(monkeypatch, tmp_path)
+    job_id = _running_job(command=("python", "train.py"), max_retries=1)
+    proc = _spawn_orphan_like(
+        tmp_path, job_id, [sys.executable, "-c", "import time, sys; time.sleep(0.5); print('hi'); sys.exit(4)"]
+    )
+
+    summary = recover_running_jobs(watch=False)
+    assert summary["adopted"] == [job_id]
+    assert get_job(job_id)["status"] == "running"  # GPUs stay reserved meanwhile
+
+    _watch_adopted_job(get_job(job_id), poll_interval=0.05)
+    proc.wait()
+
+    job = get_job(job_id)
+    assert job["status"] == "failed"
+    assert job["returncode"] == 4  # from the exit file, though we're not its parent
+    assert "hi" in job["stdout"]
+    assert any(j["retried_from"] == job_id for j in list_jobs())
+
+
+def test_adopted_job_timeout_kills_whole_job(monkeypatch, tmp_path):
+    _recovery_env(monkeypatch, tmp_path)
+    monkeypatch.setattr(ravel_procs, "kill_tree", REAL_KILL_TREE)
+    job_id = _running_job(command=("sleep",), timeout=1)
+    proc = _spawn_orphan_like(tmp_path, job_id, ["sleep", "30"])
+    # Pretend it started long ago, so its timeout has already passed.
+    import sqlite3
+    with sqlite3.connect(str(tmp_path / "ravel.db")) as conn:
+        conn.execute("UPDATE jobs SET started_at = '2000-01-01T00:00:00' WHERE id = ?", (job_id,))
+
+    _watch_adopted_job(get_job(job_id), poll_interval=0.05)
+
+    assert proc.wait(timeout=10) == -9
+    job = get_job(job_id)
+    assert job["status"] == "failed"
+    assert job["stderr"] == "timed out after 1s"
+
+
+def test_timeout_kills_processes_started_by_the_job(monkeypatch, tmp_path):
+    _recovery_env(monkeypatch, tmp_path)
+    monkeypatch.setattr(ravel_procs, "kill_tree", REAL_KILL_TREE)
+    import psutil
+
+    pid_file = tmp_path / "bg.pid"
+    job_id = add_job(["sh", "-c", f"sleep 30 & echo $! > {pid_file}; wait"], gpus=0, timeout=1)
+    run_once(inline=True)
+
+    assert get_job(job_id)["stderr"] == "timed out after 1s"
+    bg_pid = int(pid_file.read_text())
+
+    def gone():
+        try:
+            return psutil.Process(bg_pid).status() == psutil.STATUS_ZOMBIE
+        except psutil.NoSuchProcess:
+            return True
+
+    assert _wait_until(gone, timeout=10), "background process outlived the job"
+
+
+def test_stop_ignores_reused_pid(monkeypatch, tmp_path):
+    _stop_env(monkeypatch, tmp_path)
+    # The recorded PID is now ours (the test process), with a different start time.
+    job_id = _running_job(pid=os.getpid(), pid_created=1.0)
+    signalled = []
+    monkeypatch.setattr(ravel_procs, "request_stop", signalled.append)
+
+    result = CliRunner().invoke(cli_main, ["stop", job_id])
+
+    assert result.exit_code == 0
+    assert "already exited" in result.output
+    assert signalled == []
+    assert get_job(job_id)["status"] == "stopped"
+
+
+def test_daemon_crash_and_restart_adopts_running_job(monkeypatch, tmp_path):
+    """End to end: kill -9 the daemon mid-job, start a new one, job ends `done`."""
+    _recovery_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("RAVEL_MAX_WORKERS", "2")
+    job_id = add_job(
+        [sys.executable, "-c", "import time; time.sleep(2); print('finished')"], gpus=1, max_retries=1
+    )
+    daemon_cmd = [sys.executable, "-m", "ravel.daemon"]
+
+    first = subprocess.Popen(daemon_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        assert _wait_until(lambda: (get_job(job_id) or {}).get("pid")), "job never started"
+        job_pid = get_job(job_id)["pid"]
+    finally:
+        first.kill()  # SIGKILL: no cleanup at all
+        first.wait()
+
+    assert ravel_procs.is_job_process(job_pid, get_job(job_id)["pid_created"]), \
+        "job should outlive the daemon"
+    assert get_job(job_id)["status"] == "running"
+
+    second = subprocess.Popen(daemon_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        assert _wait_until(lambda: get_job(job_id)["status"] != "running", timeout=30)
+    finally:
+        second.kill()
+        second.wait()
+
+    job = get_job(job_id)
+    assert job["status"] == "done", job
+    assert job["returncode"] == 0
+    assert "finished" in job["stdout"]
+    assert len(list_jobs()) == 1  # no retry

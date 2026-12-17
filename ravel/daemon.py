@@ -2,10 +2,13 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
+from datetime import datetime
 from typing import Mapping, Optional
 
+from . import procs, runner
 from .store import (
     add_job,
     db_path,
@@ -13,6 +16,7 @@ from .store import (
     list_jobs,
     list_ready_jobs,
     mark_blocked_jobs_due_to_failed_deps,
+    requeue_unstarted_job,
     set_job_finished,
     set_job_pid,
     set_stopped_job_exit,
@@ -30,6 +34,10 @@ def _state_dir() -> str:
 
 def job_log_path(job_id: str) -> str:
     return os.path.join(_state_dir(), "logs", f"{job_id}.log")
+
+def job_exit_path(job_id: str) -> str:
+    """Where the job wrapper records the command's exit code (see runner.py)."""
+    return os.path.join(_state_dir(), "logs", f"{job_id}.exit")
 
 def _pid_path() -> str:
     return os.path.join(_state_dir(), "daemon.pid")
@@ -100,6 +108,10 @@ def daemon_status() -> str:
 def run_daemon_forever(poll_interval: float = 1.0) -> None:
     _ensure_stdio()
     console.print(f"[dim]ravel daemon using db at {db_path()}[/]")
+    recovered = recover_running_jobs()
+    for kind, job_ids in recovered.items():
+        if job_ids:
+            console.print(f"[yellow]Recovery: {kind} {', '.join(job_ids)}[/]")
     max_workers = _get_max_workers()
     executor = ThreadPoolExecutor(max_workers=max_workers)
     active: set[Future] = set()
@@ -166,51 +178,64 @@ def _run_job(job_id: str, gpus_assigned: list[int]) -> None:
     env = _gpu_env(os.environ, gpus_assigned)
 
     log_path = job_log_path(job_id)
+    exit_path = job_exit_path(job_id)
     os.makedirs(os.path.dirname(log_path), exist_ok=True)
+    _remove_quietly(exit_path)
 
     timeout = job.get("timeout")
     timed_out = False
 
     try:
         with open(log_path, "w", buffering=1) as log_file:
-            proc = subprocess.Popen(
+            proc = procs.spawn_job(
                 job["command"],
-                shell=False,
-                stdin=subprocess.DEVNULL,
-                stdout=log_file,
-                stderr=log_file,
+                exit_path,
+                log_file,
                 cwd=job.get("cwd") or None,
                 env=env,
             )
-            if not set_job_pid(job_id, proc.pid):
+            if not set_job_pid(job_id, proc.pid, procs.process_create_time(proc.pid)):
                 # `ravel stop` marked the job stopped before its PID was
                 # recorded, so nobody else knows to kill it.
+                procs.kill_tree(proc.pid)
                 proc.kill()
             try:
                 returncode = proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
+                procs.kill_tree(proc.pid)
                 proc.kill()
                 proc.wait()
                 timed_out = True
                 returncode = None
-
-        with open(log_path) as f:
-            output = f.read()
-
-        if timed_out:
-            status = "failed"
-            stdout = output
-            stderr = f"timed out after {timeout}s"
-        else:
-            status = "done" if returncode == 0 else "failed"
-            stdout = output
-            stderr = ""
     except Exception as exc:
-        status = "failed"
-        stdout = ""
-        stderr = str(exc)
-        returncode = None
+        _finish_job(job, None, stderr=str(exc), read_output=False)
+        return
 
+    if timed_out:
+        _finish_job(job, None, stderr=f"timed out after {timeout}s")
+    else:
+        # Prefer the wrapper's record of the command's own exit code.
+        recorded = runner.read_exit_code(exit_path)
+        _finish_job(job, recorded if recorded is not None else returncode)
+
+
+def _finish_job(
+    job: dict,
+    returncode: Optional[int],
+    stderr: str = "",
+    read_output: bool = True,
+) -> None:
+    """Record a job's outcome, then apply its retry policy if it failed."""
+    job_id = job["id"]
+    stdout = ""
+    if read_output:
+        try:
+            with open(job_log_path(job_id), errors="replace") as f:
+                stdout = f.read()
+        except OSError:
+            pass
+
+    status = "done" if returncode == 0 and not stderr else "failed"
     applied = set_job_finished(
         job_id=job_id,
         status=status,
@@ -218,6 +243,7 @@ def _run_job(job_id: str, gpus_assigned: list[int]) -> None:
         stdout=stdout,
         stderr=stderr,
     )
+    _remove_quietly(job_exit_path(job_id))
     if not applied:
         # `ravel stop` already gave the job its final status. Keep that
         # status, save the output, and don't retry a job the user stopped.
@@ -239,6 +265,80 @@ def _run_job(job_id: str, gpus_assigned: list[int]) -> None:
                 max_retries=max_retries,
                 retry_count=retry_count + 1,
             )
+
+
+# --- Recovery after the daemon restarts ----------------------------------
+
+LOST_JOB_MESSAGE = (
+    "lost: the daemon stopped while this job was running, and the job ended "
+    "without recording an exit status"
+)
+
+
+def recover_running_jobs(watch: bool = True) -> dict[str, list[str]]:
+    """Reconcile jobs left 'running' by a daemon that is no longer alive.
+
+    Call once at daemon startup, before scheduling anything. For each job:
+    - never started (no PID): put back in the queue;
+    - still running: adopt it, i.e. watch it until it ends (and enforce its
+      timeout), keeping its GPUs reserved meanwhile;
+    - ended while no daemon was watching: finish it from the exit code the
+      wrapper recorded, or mark it failed if there is none. Failed jobs follow
+      their retry policy as usual.
+    """
+    summary: dict[str, list[str]] = {"requeued": [], "adopted": [], "finished": []}
+    for job in list_jobs(["running"]):
+        job_id = job["id"]
+        if not job.get("pid"):
+            if requeue_unstarted_job(job_id):
+                summary["requeued"].append(job_id)
+            continue
+        if procs.is_job_process(job["pid"], job.get("pid_created")):
+            summary["adopted"].append(job_id)
+            if watch:
+                threading.Thread(
+                    target=_watch_adopted_job,
+                    args=(job,),
+                    name=f"ravel-adopted-{job_id}",
+                    daemon=True,
+                ).start()
+            continue
+        _finish_ended_job(job)
+        summary["finished"].append(job_id)
+    return summary
+
+
+def _finish_ended_job(job: dict) -> None:
+    returncode = runner.read_exit_code(job_exit_path(job["id"]))
+    if returncode is None:
+        _finish_job(job, None, stderr=LOST_JOB_MESSAGE)
+    else:
+        _finish_job(job, returncode)
+
+
+def _watch_adopted_job(job: dict, poll_interval: float = 1.0) -> None:
+    """Wait for a job this daemon didn't start (so can't wait() on) to end."""
+    pid, pid_created = job["pid"], job.get("pid_created")
+    timeout = job.get("timeout")
+    deadline = None
+    if timeout and job.get("started_at"):
+        started = datetime.fromisoformat(job["started_at"]).timestamp()
+        deadline = started + timeout
+
+    while procs.is_job_process(pid, pid_created):
+        if deadline is not None and time.time() >= deadline:
+            procs.kill_tree(pid)
+            _finish_job(job, None, stderr=f"timed out after {timeout}s")
+            return
+        time.sleep(poll_interval)
+    _finish_ended_job(job)
+
+
+def _remove_quietly(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:
+        pass
 
 def _gpu_env(base_env: Mapping[str, str], gpus_assigned: list[int]) -> dict[str, str]:
     """Build a job's environment restricted to its assigned GPUs.

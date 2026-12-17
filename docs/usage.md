@@ -112,4 +112,5 @@ Ravel is configured by environment variables.
 2. Nothing appears in `ravel dash`:
    - Verify the daemon is running and that the same `RAVEL_DB_PATH` is used.
 3. Stuck jobs:
-   - Stop and restart the daemon, then re-run the job.
+   - Restart the daemon (`ravel daemon stop`, then start it again). On startup it recovers jobs left `running`: still-running ones are adopted, finished ones get their real outcome, and lost ones are marked `failed`. Restarting the daemon doesn't stop running jobs.
+   - Use `ravel stop <job_id>` to end a job for good.
