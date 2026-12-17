@@ -20,6 +20,15 @@ This guide explains how to install and use Ravel from the CLI, including common 
    - `ravel run --after <job_id> "python3 path/to/script.py"`
 5. Memory tags for resource limits:
    - `ravel run --memory-tag large "python3 path/to/script.py"`
+6. Job timeout (kill if it runs longer than N seconds):
+   - `ravel run --timeout 3600 "python3 path/to/script.py"`
+   - Timed-out jobs are marked `failed` with `stderr` containing `"timed out after Ns"`.
+   - Timeout is inherited when using `ravel retry`.
+7. Auto-retry on failure (re-queues automatically up to N times):
+   - `ravel run --retries 3 "python3 path/to/script.py"`
+   - Each auto-retry increments `retry_count`; retries stop when `retry_count == max_retries`.
+   - Works for both execution failures (non-zero exit) and timeouts.
+   - Each retry job records the previous job ID in `retried_from`.
 6. List queued and running jobs:
    - `ravel queue`
 7. Live dashboard (watch running jobs):
@@ -33,26 +42,34 @@ This guide explains how to install and use Ravel from the CLI, including common 
    - `ravel logs --failed`
    - `ravel logs --passed`
    - `ravel logs --status queued,running,blocked`
-10. Clear jobs:
-   - `ravel clear` (clears queued jobs)
-   - `ravel clear --all` (clears all jobs)
-11. Stop a running job:
-   - `ravel stop <job_id>`
-12. Retry a job:
-   - `ravel retry <job_id>`
-13. Submit a batch file (Ravelfile or jobs.txt):
+10. Stream live output from a job (like `tail -f`):
+    - `ravel tail <job_id>` — snapshot of current output
+    - `ravel tail --follow <job_id>` — stream live until job finishes; Ctrl+C to detach
+    - Works on running, done, and failed jobs. Queued jobs show a "not started" message.
+    - Output is written to `~/.ravel/logs/<job_id>.log` and streamed directly from that file.
+11. Clear jobs:
+    - `ravel clear` (clears queued jobs)
+    - `ravel clear --all` (clears all jobs)
+12. Stop a running job:
+    - `ravel stop <job_id>`
+13. Retry a failed or stopped job:
+    - `ravel retry <job_id>` — re-queues with the same command, GPUs, priority, memory tag, and dependencies
+    - `ravel retry --no-wait <job_id>` — enqueue and exit without waiting
+    - The new job records which job it was retried from (`retried_from` field).
+14. Submit a batch file (Ravelfile or jobs.txt):
    - `ravel submit Ravelfile --no-wait`
    - `ravel submit jobs.txt --no-wait`
+   - `ravel submit Ravelfile --timeout 1800 --retries 2` (global defaults for all jobs)
    - Each line is executed as-is via `/bin/bash -lc` (no re-quoting).
    - Ravelfile format:
      - `JOB <command>`
-     - `SET PRIORITY <value>`, `SET GPUS <value>`, `SET MEMORY <value>`
-     - Inline metadata: `JOB name=... priority=... gpus=... memory=... after=... -- <command>`
+     - `SET PRIORITY <value>`, `SET GPUS <value>`, `SET MEMORY <value>`, `SET TIMEOUT <seconds>`, `SET RETRIES <n>`
+     - Inline metadata: `JOB name=... priority=... gpus=... memory=... timeout=... retries=... after=... -- <command>`
    - `after=` can reference `name=` entries or existing job IDs.
    - Relative paths resolve from the directory containing the batch file.
    - Heredocs are supported (lines are grouped until the heredoc terminator).
    - On Windows (PowerShell), commands run via `powershell -NoProfile -Command`.
-14. Validate a Ravelfile/jobs file:
+15. Validate a Ravelfile/jobs file:
    - `ravel validate Ravelfile`
 
 ## Daemon Controls
