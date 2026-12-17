@@ -13,9 +13,12 @@ from .store import (
     add_job,
     db_path,
     get_job,
+    job_exit_path,
+    job_log_path,
     list_jobs,
     list_ready_jobs,
     mark_blocked_jobs_due_to_failed_deps,
+    read_log_tail,
     requeue_unstarted_job,
     set_job_finished,
     set_job_pid,
@@ -31,13 +34,6 @@ def _state_dir() -> str:
         os.path.join(os.path.expanduser("~"), ".ravel"),
     )
 
-
-def job_log_path(job_id: str) -> str:
-    return os.path.join(_state_dir(), "logs", f"{job_id}.log")
-
-def job_exit_path(job_id: str) -> str:
-    """Where the job wrapper records the command's exit code (see runner.py)."""
-    return os.path.join(_state_dir(), "logs", f"{job_id}.exit")
 
 def _pid_path() -> str:
     return os.path.join(_state_dir(), "daemon.pid")
@@ -127,7 +123,8 @@ def run_once(
     inline: bool = False,
 ) -> bool:
     max_workers = _get_max_workers()
-    active_futures = active_futures or set()
+    if active_futures is None:
+        active_futures = set()
     if executor is None and not inline:
         executor = ThreadPoolExecutor(max_workers=max_workers)
 
@@ -135,8 +132,11 @@ def run_once(
 
     did_work = False
     running = list_jobs(["running"])
-    running_count = len(running)
-    slots = max(0, max_workers - running_count - len(active_futures))
+    # Every job this daemon has started is already 'running' in the store
+    # (claimed before it's submitted), and so are adopted jobs, so the store's
+    # count alone is the number of busy slots. Adding len(active_futures)
+    # would count each of this daemon's jobs twice.
+    slots = max(0, max_workers - len(running))
     if slots <= 0:
         return False
 
@@ -227,13 +227,8 @@ def _finish_job(
 ) -> None:
     """Record a job's outcome, then apply its retry policy if it failed."""
     job_id = job["id"]
-    stdout = ""
-    if read_output:
-        try:
-            with open(job_log_path(job_id), errors="replace") as f:
-                stdout = f.read()
-        except OSError:
-            pass
+    # Store only the end of the output; the full log stays on disk.
+    stdout = read_log_tail(job_log_path(job_id)) if read_output else ""
 
     status = "done" if returncode == 0 and not stderr else "failed"
     applied = set_job_finished(

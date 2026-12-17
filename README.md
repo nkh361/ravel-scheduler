@@ -76,8 +76,8 @@ Fast, local GPU scheduler with a shared, cross-terminal job queue and daemon.
    - `ravel tail <job_id>` (snapshot of current output)
    - `ravel tail --follow <job_id>` (stream until job finishes)
 7. Clear jobs:
-   - `ravel clear` (clears queued jobs; dependencies between the remaining jobs are kept)
-   - `ravel clear --all` (clears all jobs)
+   - `ravel clear` (clears queued jobs and their log files; dependencies between the remaining jobs are kept)
+   - `ravel clear --all` (clears all jobs and their log files)
 8. Stop a running job:
    - `ravel stop <job_id>`
 9. Retry a failed or stopped job (re-queues with same command and settings):

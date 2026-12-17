@@ -5,7 +5,7 @@ from flask import Flask, jsonify, render_template, request
 import psutil
 
 from ravel.daemon import daemon_running
-from ravel.store import list_jobs
+from ravel.store import count_jobs_by_status, list_jobs
 
 
 def create_app() -> Flask:
@@ -18,7 +18,8 @@ def create_app() -> Flask:
     @app.get("/api/summary")
     def summary():
         statuses = ["queued", "running", "blocked", "failed", "done"]
-        counts = {status: len(list_jobs([status])) for status in statuses}
+        all_counts = count_jobs_by_status()
+        counts = {status: all_counts.get(status, 0) for status in statuses}
         return jsonify(
             {
                 "daemon": "running" if daemon_running() else "stopped",

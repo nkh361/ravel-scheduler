@@ -20,7 +20,7 @@ Ravel is a lightweight local scheduler with three main components:
    - Checks GPU availability.
    - Atomically claims the job (marks it as running).
    - Executes the command through the job wrapper (`python -m ravel.runner`), in its own process group, writing stdout and stderr live to `~/.ravel/logs/<job_id>.log`. When the command ends, the wrapper writes its exit code to `~/.ravel/logs/<job_id>.exit`.
-   - Stores the full output in the database when the process exits.
+   - Stores the last 64 KiB of the output in the database when the process exits (the full output stays in the log file).
 3. The job finishes with `done` or `failed` and includes stdout/stderr.
 4. If `timeout` is set, `proc.wait(timeout=N)` raises `subprocess.TimeoutExpired`; the job's whole process group (including processes the command started) is killed and the job is marked `failed` with a timeout message in `stderr`.
 5. If `retry_count < max_retries` after a failure (or timeout), the daemon automatically queues a new job with `retry_count + 1`.
@@ -39,7 +39,7 @@ Key fields:
 6. `status` (string): `queued`, `running`, `done`, `failed`, `blocked`, `stopped`. A queued job becomes `blocked` when a dependency fails or is blocked, or when a dependency is cleared before it finished successfully.
 7. `created_at`, `started_at`, `finished_at` (timestamps).
 8. `gpus_assigned` (json): List of GPU indices assigned.
-9. `returncode`, `stdout`, `stderr`.
+9. `returncode`, `stdout` (the last 64 KiB of output; see Live Log Files), `stderr` (ravel's own message, such as a timeout).
 10. `retried_from` (string): ID of the preceding job if created by `ravel retry` or auto-retry.
 11. `timeout` (int, nullable): Seconds before the daemon kills the process; `NULL` means no limit.
 12. `max_retries` (int, default 0): How many times the daemon will auto-requeue on failure.
@@ -51,7 +51,13 @@ Table: `job_deps`
 2. `depends_on` (string): A prerequisite job ID.
 
 ## Live Log Files
-While a job is running, its stdout and stderr are written in real time to `~/.ravel/logs/<job_id>.log` (both streams are merged into one file). This powers `ravel tail --follow`. After the job finishes, the full log is also stored in the `stdout` column of the `jobs` table so it is accessible even if the log file is deleted.
+While a job is running, its stdout and stderr are written in real time to `~/.ravel/logs/<job_id>.log` (both streams are merged into one file). This powers `ravel tail --follow`.
+
+The log file is the full record of a job's output. When the job finishes, the daemon reads only the last 64 KiB of it (`OUTPUT_TAIL_BYTES` in `ravel/store.py`) into the `stdout` column, so a chatty multi-GB training run doesn't use that much daemon memory or database space. If output was cut, the stored text starts with a note like `[... 52428800 earlier bytes not stored; full log: <path>]`. `ravel tail` and `ravel run` stream the log file and only fall back to the stored tail if the file was deleted.
+
+Queries that list many jobs (`list_jobs`, `list_recent_jobs`, `list_ready_jobs`, used by the dashboard, `ravel logs` and the web UI) leave out the `stdout` column; `get_job` returns it.
+
+`ravel clear` deletes the log and exit files of the jobs it removes. Databases from versions before schema 5 are trimmed to the same 64 KiB per job when first opened; the freed space is reused by SQLite, and running `sqlite3 ~/.ravel/ravel.db VACUUM` (with the daemon stopped) shrinks the file itself.
 
 ## GPU Scheduling
 `ravel/utils.py` contains `get_free_gpus()`, which asks `nvidia-smi` for each GPU's utilization and memory use. A GPU counts as free when it isn't held by a running ravel job, its utilization is below `RAVEL_GPU_MAX_UTIL` percent (default 20) and its memory use is below `RAVEL_GPU_MAX_MEMORY` percent of total (default 20). A job only starts when all the GPUs it asked for are free; otherwise it stays queued. Jobs with `gpus=0` never take a GPU.
