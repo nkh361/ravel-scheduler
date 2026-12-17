@@ -128,22 +128,40 @@ def stop(job_id: str):
         console.print(f"[yellow]Job {job_id} is not running (status={job['status']}).[/]")
         return
     pid = job.get("pid")
-    if not pid:
-        console.print(f"[red]Job {job_id} has no PID recorded.[/]")
+
+    # Mark the job stopped *before* ending its process. The daemon's worker
+    # only records a final status while the job is still running, so once
+    # this write lands the worker can't overwrite it with "failed" or retry it.
+    if not set_job_finished(job_id, "stopped", None, "", "stopped by user"):
+        latest = get_job(job_id)
+        status = latest["status"] if latest else "removed"
+        console.print(f"[yellow]Job {job_id} already finished (status={status}).[/]")
         return
+
+    if not pid:
+        # Claimed but its process hasn't started yet; the daemon sees the
+        # stopped status and won't start it (or kills it straight away).
+        console.print(f"[yellow]Stopped {job_id} before its process started.[/]")
+        return
+
     try:
         proc = psutil.Process(pid)
         proc.terminate()
-        proc.wait(timeout=10)
-        set_job_finished(job_id, "stopped", -1, "", "terminated by user")
-        console.print(f"[yellow]Stopped {job_id}.[/]")
+        try:
+            proc.wait(timeout=10)
+            console.print(f"[yellow]Stopped {job_id}.[/]")
+        except psutil.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=10)
+            console.print(f"[yellow]Killed {job_id} (it didn't exit within 10s).[/]")
     except psutil.NoSuchProcess:
-        set_job_finished(job_id, "stopped", -1, "", "process not found")
-        console.print(f"[yellow]Process for {job_id} not found. Marked stopped.[/]")
-    except psutil.TimeoutExpired:
-        proc.kill()
-        set_job_finished(job_id, "stopped", -1, "", "killed by user")
-        console.print(f"[yellow]Killed {job_id}.[/]")
+        console.print(f"[yellow]Stopped {job_id} (its process had already exited).[/]")
+    except psutil.Error as exc:
+        console.print(
+            f"[red]Marked {job_id} stopped, but couldn't end process {pid}: {exc}. "
+            f"End it manually with: kill -9 {pid}[/]"
+        )
+        raise SystemExit(1)
 
 @main.command()
 @click.argument("job_id")

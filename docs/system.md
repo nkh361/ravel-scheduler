@@ -24,6 +24,7 @@ Ravel is a lightweight local scheduler with three main components:
 4. If `timeout` is set, `proc.wait(timeout=N)` raises `subprocess.TimeoutExpired`; the process is killed and the job is marked `failed` with a timeout message in `stderr`.
 5. If `retry_count < max_retries` after a failure (or timeout), the daemon automatically queues a new job with `retry_count + 1`.
 6. Failed or stopped jobs can also be re-queued manually with `ravel retry <job_id>`; the new job records the original ID in `retried_from`.
+7. `ravel stop <job_id>` marks the job `stopped` first, then terminates its process (SIGTERM, then SIGKILL after 10 seconds). A job's final status is only written while it is still `running`, so whichever of `ravel stop` and the daemon writes first wins: a stopped job stays `stopped` and is never auto-retried. The daemon still records the process's exit code and output. If the job hasn't started its process yet, the daemon won't start it.
 
 ## Data Model (SQLite)
 Table: `jobs`

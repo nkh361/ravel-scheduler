@@ -15,6 +15,7 @@ from .store import (
     mark_blocked_jobs_due_to_failed_deps,
     set_job_finished,
     set_job_pid,
+    set_stopped_job_exit,
     try_claim_job,
 )
 from .utils import console, get_free_gpus
@@ -158,7 +159,8 @@ def run_once(
 
 def _run_job(job_id: str, gpus_assigned: list[int]) -> None:
     job = get_job(job_id)
-    if not job:
+    if not job or job["status"] != "running":
+        # Stopped (or removed) between being claimed and reaching a worker.
         return
 
     env = _gpu_env(os.environ, gpus_assigned)
@@ -180,7 +182,10 @@ def _run_job(job_id: str, gpus_assigned: list[int]) -> None:
                 cwd=job.get("cwd") or None,
                 env=env,
             )
-            set_job_pid(job_id, proc.pid)
+            if not set_job_pid(job_id, proc.pid):
+                # `ravel stop` marked the job stopped before its PID was
+                # recorded, so nobody else knows to kill it.
+                proc.kill()
             try:
                 returncode = proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
@@ -206,13 +211,18 @@ def _run_job(job_id: str, gpus_assigned: list[int]) -> None:
         stderr = str(exc)
         returncode = None
 
-    set_job_finished(
+    applied = set_job_finished(
         job_id=job_id,
         status=status,
         returncode=returncode,
         stdout=stdout,
         stderr=stderr,
     )
+    if not applied:
+        # `ravel stop` already gave the job its final status. Keep that
+        # status, save the output, and don't retry a job the user stopped.
+        set_stopped_job_exit(job_id, returncode, stdout)
+        return
 
     if status == "failed":
         retry_count = job.get("retry_count", 0)
