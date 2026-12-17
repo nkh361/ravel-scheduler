@@ -21,7 +21,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["ravel", "ravel_web"]
-include = ["ravel_web/templates/*"]
 
 [tool.hatch.build.targets.sdist]
-include = ["ravel_web/templates/*"]
+include = ["ravel", "ravel_web", "tests", "README.md"]

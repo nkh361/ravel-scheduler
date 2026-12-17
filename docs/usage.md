@@ -83,7 +83,7 @@ This guide explains how to install and use Ravel from the CLI, including common 
 
 ## Job Execution Model
 1. Jobs are queued in a shared SQLite database so any terminal can observe them.
-2. A daemon process picks jobs from the queue, assigns GPUs, and runs them.
+2. A daemon process picks jobs from the queue, assigns GPUs, and runs them. Each job only sees its assigned GPUs (via `CUDA_VISIBLE_DEVICES`), renumbered from 0.
 3. Output is stored in the database and printed when you run without `--no-wait`.
 
 ## Configuration
