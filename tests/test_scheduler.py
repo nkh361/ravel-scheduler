@@ -1,6 +1,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import time
 
@@ -1191,12 +1192,20 @@ def test_stop_during_run_stays_stopped_and_does_not_retry(monkeypatch, tmp_path)
         time.sleep(0.02)
     assert get_job(job_id)["pid"], "worker never started the process"
 
-    result = CliRunner().invoke(cli_main, ["stop", job_id])
+    # Run `ravel stop` in its own process, as in real use. In-process (CliRunner)
+    # the CLI would share a parent with the worker's child, and psutil's wait()
+    # could reap the exit status before Popen.wait() does, which then reports 0.
+    result = subprocess.run(
+        [sys.executable, "-c", "from ravel.cli import main; main()", "stop", job_id],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
     worker.join(timeout=15)
 
     assert not worker.is_alive()
-    assert result.exit_code == 0, result.output
-    assert f"Stopped {job_id}" in result.output
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"Stopped {job_id}" in result.stdout
     job = get_job(job_id)
     assert job["status"] == "stopped"
     assert job["stderr"] == "stopped by user"
