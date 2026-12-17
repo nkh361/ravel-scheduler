@@ -5,6 +5,7 @@ from typing import Optional
 
 import click
 
+from . import procs
 from .daemon import daemon_running, daemon_status, start_daemon, stop_daemon
 from .scheduler import add_job, list_jobs
 from .store import get_job, get_job_deps
@@ -118,7 +119,6 @@ def clear(only_queued: bool, all_jobs: bool, yes: bool):
 def stop(job_id: str):
     """Stop a running job by ID"""
     from .store import get_job, set_job_finished
-    import psutil
 
     job = get_job(job_id)
     if not job:
@@ -144,24 +144,38 @@ def stop(job_id: str):
         console.print(f"[yellow]Stopped {job_id} before its process started.[/]")
         return
 
-    try:
-        proc = psutil.Process(pid)
-        proc.terminate()
-        try:
-            proc.wait(timeout=10)
-            console.print(f"[yellow]Stopped {job_id}.[/]")
-        except psutil.TimeoutExpired:
-            proc.kill()
-            proc.wait(timeout=10)
-            console.print(f"[yellow]Killed {job_id} (it didn't exit within 10s).[/]")
-    except psutil.NoSuchProcess:
+    pid_created = job.get("pid_created")
+    if not procs.is_job_process(pid, pid_created):
         console.print(f"[yellow]Stopped {job_id} (its process had already exited).[/]")
-    except psutil.Error as exc:
+        return
+
+    try:
+        # Ask nicely: the job wrapper passes SIGTERM on to the command.
+        procs.request_stop(pid)
+        if _wait_for_exit(pid, pid_created, timeout=10):
+            console.print(f"[yellow]Stopped {job_id}.[/]")
+            return
+        # Then force it, along with any processes the job started.
+        procs.kill_tree(pid)
+        if _wait_for_exit(pid, pid_created, timeout=10):
+            console.print(f"[yellow]Killed {job_id} (it didn't exit within 10s).[/]")
+            return
+        raise OSError("process still running after SIGKILL")
+    except OSError as exc:
         console.print(
             f"[red]Marked {job_id} stopped, but couldn't end process {pid}: {exc}. "
             f"End it manually with: kill -9 {pid}[/]"
         )
         raise SystemExit(1)
+
+
+def _wait_for_exit(pid: int, pid_created: Optional[float], timeout: float) -> bool:
+    deadline = time.time() + timeout
+    while procs.is_job_process(pid, pid_created):
+        if time.time() >= deadline:
+            return False
+        time.sleep(0.05)
+    return True
 
 @main.command()
 @click.argument("job_id")

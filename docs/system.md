@@ -9,6 +9,7 @@ Ravel is a lightweight local scheduler with three main components:
    - Entry point for commands like `ravel run`, `ravel queue`, `ravel dash`, and daemon controls.
 2. Daemon (`ravel/daemon.py`)
    - Detached background process that pulls jobs from the queue and runs them.
+   - Each job runs through a small wrapper (`ravel/runner.py`, started via `ravel/procs.py`) that records the job's exit code to a file.
 3. Store (`ravel/store.py`)
    - SQLite-backed job store that enables cross-terminal visibility.
 
@@ -18,13 +19,13 @@ Ravel is a lightweight local scheduler with three main components:
    - Selects the next queued job.
    - Checks GPU availability.
    - Atomically claims the job (marks it as running).
-   - Executes the command, writing stdout and stderr live to `~/.ravel/logs/<job_id>.log`.
+   - Executes the command through the job wrapper (`python -m ravel.runner`), in its own process group, writing stdout and stderr live to `~/.ravel/logs/<job_id>.log`. When the command ends, the wrapper writes its exit code to `~/.ravel/logs/<job_id>.exit`.
    - Stores the full output in the database when the process exits.
 3. The job finishes with `done` or `failed` and includes stdout/stderr.
-4. If `timeout` is set, `proc.wait(timeout=N)` raises `subprocess.TimeoutExpired`; the process is killed and the job is marked `failed` with a timeout message in `stderr`.
+4. If `timeout` is set, `proc.wait(timeout=N)` raises `subprocess.TimeoutExpired`; the job's whole process group (including processes the command started) is killed and the job is marked `failed` with a timeout message in `stderr`.
 5. If `retry_count < max_retries` after a failure (or timeout), the daemon automatically queues a new job with `retry_count + 1`.
 6. Failed or stopped jobs can also be re-queued manually with `ravel retry <job_id>`; the new job records the original ID in `retried_from`.
-7. `ravel stop <job_id>` marks the job `stopped` first, then terminates its process (SIGTERM, then SIGKILL after 10 seconds). A job's final status is only written while it is still `running`, so whichever of `ravel stop` and the daemon writes first wins: a stopped job stays `stopped` and is never auto-retried. The daemon still records the process's exit code and output. If the job hasn't started its process yet, the daemon won't start it.
+7. `ravel stop <job_id>` marks the job `stopped` first, then sends SIGTERM to the wrapper, which passes it on to the command. If the job is still running after 10 seconds, its whole process group gets SIGKILL. Before signalling, `stop` checks the process's start time against the one recorded for the job, so it never signals an unrelated process that reused the PID. A job's final status is only written while it is still `running`, so whichever of `ravel stop` and the daemon writes first wins: a stopped job stays `stopped` and is never auto-retried. The daemon still records the process's exit code and output. If the job hasn't started its process yet, the daemon won't start it.
 
 ## Data Model (SQLite)
 Table: `jobs`
@@ -43,6 +44,7 @@ Key fields:
 11. `timeout` (int, nullable): Seconds before the daemon kills the process; `NULL` means no limit.
 12. `max_retries` (int, default 0): How many times the daemon will auto-requeue on failure.
 13. `retry_count` (int, default 0): How many auto-retries have been attempted so far.
+14. `pid`, `pid_created` (nullable): The job wrapper's PID and its process start time, set while the job runs. The start time is used to tell whether the PID still belongs to the job.
 
 Table: `job_deps`
 1. `job_id` (string): The dependent job.
@@ -60,6 +62,17 @@ When a job starts, the daemon restricts it to its assigned GPUs by setting `CUDA
 
 ## Daemon Behavior
 The daemon is started with `start_new_session=True` so it is detached from the terminal. It persists until stopped with `ravel daemon stop`.
+
+Jobs run in their own sessions, so they keep running when the daemon stops or crashes. `ravel daemon stop` stops only the daemon, not its jobs.
+
+### Recovery on startup
+When the daemon starts, it checks every job still marked `running` (left over from a daemon that stopped or crashed) before scheduling anything:
+
+1. No PID recorded (the daemon died between claiming the job and starting it): the job goes back to `queued`.
+2. Its process is still alive (PID and start time match): the daemon adopts it. It watches the process until it ends, enforces the job's `timeout` measured from `started_at`, and then records the outcome from the exit file. The job keeps its GPUs reserved the whole time.
+3. Its process has ended: the daemon finishes the job from the exit file (`done` or `failed`, with the usual retry policy). If there is no exit file (for example, the wrapper itself was killed), the job is marked `failed` with a "lost" message and its retry policy applies.
+
+Jobs started by a ravel version before the wrapper existed have no exit file, so if they end while no daemon is watching they're recorded as lost.
 
 ## Testing
 1. Tests use a temporary SQLite database via `RAVEL_DB_PATH`.

@@ -86,7 +86,7 @@ Fast, local GPU scheduler with a shared, cross-terminal job queue and daemon.
 10. Manage the daemon:
    - `ravel daemon status`
    - `ravel daemon status --verbose`
-   - `ravel daemon stop`
+   - `ravel daemon stop` (running jobs keep running; the next daemon to start picks them back up)
 11. Submit a batch file:
    - `ravel submit Ravelfile --no-wait`
    - `ravel submit jobs.txt --no-wait`

@@ -81,6 +81,7 @@ def _init_db(conn: sqlite3.Connection) -> None:
     _ensure_column(conn, "jobs", "timeout", "INTEGER")
     _ensure_column(conn, "jobs", "max_retries", "INTEGER NOT NULL DEFAULT 0")
     _ensure_column(conn, "jobs", "retry_count", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "jobs", "pid_created", "REAL")
     conn.executescript(
         """
         CREATE INDEX IF NOT EXISTS idx_jobs_status_created
@@ -93,7 +94,7 @@ def _init_db(conn: sqlite3.Connection) -> None:
             ON job_deps(depends_on);
         """
     )
-    _set_schema_version(conn, 3)
+    _set_schema_version(conn, 4)
 
 
 def _ensure_meta_table(conn: sqlite3.Connection) -> None:
@@ -309,16 +310,38 @@ def set_job_assigned_gpus(job_id: str, gpus_assigned: List[int]) -> None:
             (json.dumps(gpus_assigned), job_id),
         )
 
-def set_job_pid(job_id: str, pid: int) -> bool:
-    """Record a running job's PID.
+def set_job_pid(job_id: str, pid: int, pid_created: Optional[float] = None) -> bool:
+    """Record a running job's PID and its process start time.
+
+    The start time lets a later reader tell whether ``pid`` still refers to
+    this job or has been reused by another process.
 
     Returns False if the job is no longer running (e.g. ``ravel stop`` marked
     it stopped before its process started); the caller should kill the process.
     """
     with _connect() as conn:
         result = conn.execute(
-            "UPDATE jobs SET pid = ? WHERE id = ? AND status = 'running'",
-            (pid, job_id),
+            """
+            UPDATE jobs SET pid = ?, pid_created = ?
+            WHERE id = ? AND status = 'running'
+            """,
+            (pid, pid_created, job_id),
+        )
+    return result.rowcount == 1
+
+
+def requeue_unstarted_job(job_id: str) -> bool:
+    """Put a claimed job whose process never started back in the queue."""
+    with _connect() as conn:
+        result = conn.execute(
+            """
+            UPDATE jobs
+            SET status = 'queued',
+                started_at = NULL,
+                gpus_assigned = NULL
+            WHERE id = ? AND status = 'running' AND pid IS NULL
+            """,
+            (job_id,),
         )
     return result.rowcount == 1
 
@@ -346,7 +369,8 @@ def set_job_finished(
                 returncode = ?,
                 stdout = ?,
                 stderr = ?,
-                pid = NULL
+                pid = NULL,
+                pid_created = NULL
             WHERE id = ? AND status = 'running'
             """,
             (status, finished_at, returncode, stdout, stderr, job_id),
