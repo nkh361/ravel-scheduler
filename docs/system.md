@@ -53,6 +53,8 @@ While a job is running, its stdout and stderr are written in real time to `~/.ra
 ## GPU Scheduling
 `ravel/utils.py` contains `get_free_gpus()` which uses `nvidia-smi` to find GPUs with < 20% utilization. If `RAVEL_NO_GPU=1`, it returns mock GPU availability.
 
+When a job starts, the daemon restricts it to its assigned GPUs by setting `CUDA_VISIBLE_DEVICES` (read by CUDA, PyTorch, TensorFlow and JAX) and `NVIDIA_VISIBLE_DEVICES` (read by the NVIDIA container runtime) to the assigned indices. It also sets `CUDA_DEVICE_ORDER=PCI_BUS_ID` so CUDA numbers GPUs the same way `nvidia-smi` does. Inside the job, the assigned GPUs appear renumbered from 0 (for example, a job assigned GPU 2 sees it as `cuda:0`). A job with `gpus=0` gets an empty `CUDA_VISIBLE_DEVICES` and sees no GPUs.
+
 ## Daemon Behavior
 The daemon is started with `start_new_session=True` so it is detached from the terminal. It persists until stopped with `ravel daemon stop`.
 

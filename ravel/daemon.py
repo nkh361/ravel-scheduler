@@ -4,7 +4,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
-from typing import Optional
+from typing import Mapping, Optional
 
 from .store import (
     add_job,
@@ -161,8 +161,7 @@ def _run_job(job_id: str, gpus_assigned: list[int]) -> None:
     if not job:
         return
 
-    env = os.environ.copy()
-    env["NVIDIA_VISIBLE_DEVICES"] = ",".join(map(str, gpus_assigned))
+    env = _gpu_env(os.environ, gpus_assigned)
 
     log_path = job_log_path(job_id)
     os.makedirs(os.path.dirname(log_path), exist_ok=True)
@@ -230,6 +229,25 @@ def _run_job(job_id: str, gpus_assigned: list[int]) -> None:
                 max_retries=max_retries,
                 retry_count=retry_count + 1,
             )
+
+def _gpu_env(base_env: Mapping[str, str], gpus_assigned: list[int]) -> dict[str, str]:
+    """Build a job's environment restricted to its assigned GPUs.
+
+    CUDA_VISIBLE_DEVICES is what CUDA (and PyTorch/TensorFlow/JAX) reads in a
+    normal process; NVIDIA_VISIBLE_DEVICES only matters to the NVIDIA container
+    runtime. CUDA_DEVICE_ORDER=PCI_BUS_ID makes CUDA's indices match the
+    nvidia-smi indices that get_free_gpus() hands out (CUDA's default order is
+    fastest-first, which can differ on mixed-GPU machines).
+
+    An empty assignment (gpus=0) yields an empty CUDA_VISIBLE_DEVICES, which
+    hides all GPUs from the job.
+    """
+    env = dict(base_env)
+    visible = ",".join(map(str, gpus_assigned))
+    env["CUDA_VISIBLE_DEVICES"] = visible
+    env["NVIDIA_VISIBLE_DEVICES"] = visible
+    env["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
+    return env
 
 def _ensure_stdio() -> None:
     for fd, mode in ((0, os.O_RDONLY), (1, os.O_WRONLY), (2, os.O_WRONLY)):

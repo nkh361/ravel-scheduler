@@ -7,7 +7,7 @@ from click.testing import CliRunner
 
 from ravel.cli import _collect_submit_jobs, _parse_submit_line
 from ravel.cli import main as cli_main
-from ravel.daemon import job_log_path, run_once
+from ravel.daemon import _gpu_env, job_log_path, run_once
 from ravel.store import (
     add_job,
     clear_jobs_for_tests,
@@ -752,3 +752,62 @@ def test_auto_retry_on_timeout(monkeypatch, tmp_path):
     assert queued[0]["retried_from"] == job_id
     assert queued[0]["timeout"] == 5
     assert queued[0]["retry_count"] == 1
+
+
+def test_gpu_env_restricts_visible_devices():
+    base = {"PATH": "/usr/bin", "CUDA_DEVICE_ORDER": "FASTEST_FIRST"}
+    env = _gpu_env(base, [2, 5])
+
+    assert env["CUDA_VISIBLE_DEVICES"] == "2,5"
+    assert env["NVIDIA_VISIBLE_DEVICES"] == "2,5"
+    assert env["CUDA_DEVICE_ORDER"] == "PCI_BUS_ID"
+    assert env["PATH"] == "/usr/bin"
+    # base env is not mutated
+    assert "CUDA_VISIBLE_DEVICES" not in base
+    assert base["CUDA_DEVICE_ORDER"] == "FASTEST_FIRST"
+
+
+def test_gpu_env_overrides_inherited_cuda_visible_devices():
+    env = _gpu_env({"CUDA_VISIBLE_DEVICES": "0,1,2,3"}, [1])
+    assert env["CUDA_VISIBLE_DEVICES"] == "1"
+
+
+def test_gpu_env_no_gpus_hides_all_devices():
+    env = _gpu_env({}, [])
+    assert env["CUDA_VISIBLE_DEVICES"] == ""
+
+
+def test_job_process_receives_cuda_visible_devices(monkeypatch, tmp_path):
+    monkeypatch.setenv("RAVEL_NO_GPU", "1")
+    monkeypatch.setenv("RAVEL_TEST_MODE", "1")
+    monkeypatch.setenv("RAVEL_DB_PATH", str(tmp_path / "ravel.db"))
+    monkeypatch.setenv("RAVEL_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("RAVEL_MAX_WORKERS", "1")
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+
+    clear_jobs_for_tests()
+
+    envs = []
+
+    class FakeProc:
+        def __init__(self, cmd, **kwargs):
+            self.pid = 12345
+            envs.append(kwargs.get("env"))
+            self.returncode = 0
+
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kwargs: FakeProc(cmd, **kwargs))
+
+    job_id = add_job(["python", "train.py"], gpus=2)
+    run_once(inline=True)
+
+    job = get_job(job_id)
+    assert job["status"] == "done"
+    assert len(envs) == 1
+    expected = ",".join(map(str, job["gpus_assigned"]))
+    assert job["gpus_assigned"] == [0, 1]
+    assert envs[0]["CUDA_VISIBLE_DEVICES"] == expected
+    assert envs[0]["NVIDIA_VISIBLE_DEVICES"] == expected
+    assert envs[0]["CUDA_DEVICE_ORDER"] == "PCI_BUS_ID"
