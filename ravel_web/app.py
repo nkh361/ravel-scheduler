@@ -4,10 +4,10 @@ from typing import Optional
 from flask import Flask, jsonify, make_response, render_template, request
 import psutil
 
-from ravel import accounts
+from ravel import accounts, permissions
 from ravel.daemon import daemon_running
-from ravel.store import count_jobs_by_status, list_jobs
-from ravel_web.auth import init_auth
+from ravel.store import count_jobs_by_status, get_job, list_jobs
+from ravel_web.auth import acting_actor, init_auth
 
 
 def create_app(require_sign_in: bool = False) -> Flask:
@@ -80,7 +80,48 @@ def create_app(require_sign_in: bool = False) -> Flask:
         jobs = list_jobs(statuses)[:limit]
         return jsonify({"jobs": [_serialize_job(j) for j in jobs]})
 
+    # --- Starting and changing jobs ---------------------------------------
+    # Permissions (A4, #29) are checked here, on the server, before anything
+    # else. What each endpoint then does is TO BE IMPLEMENTED: starting jobs
+    # in B1 (#31), the job actions in B2 (#32). Until then they answer 501.
+
+    @app.post("/api/jobs")
+    def start_job():
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return _error("Send the job as JSON: a recipe with its fields, or a command.", 400)
+        kind = permissions.COMMAND if "command" in body else permissions.RECIPE
+        problem = permissions.start_problem(acting_actor(), kind)
+        if problem:
+            return _error(problem, 403)
+        # TODO(B1, #31): validate the recipe fields or command and queue the
+        # job, owned by ravel_web.auth.job_owner().
+        return _to_be_implemented("Starting jobs from the web UI", "B1, #31")
+
+    @app.post("/api/jobs/<job_id>/<action>")
+    def job_action(job_id: str, action: str):
+        if action not in permissions.JOB_ACTIONS:
+            return _error(f"Jobs have no \"{action}\" action.", 404)
+        job = get_job(job_id)
+        if not job:
+            return _error(f"There's no job {job_id}. It may have been cleared.", 404)
+        problem = permissions.job_action_problem(acting_actor(), job, action)
+        if problem:
+            return _error(problem, 403)
+        # TODO(B2, #32): stop (reusing `ravel stop`), cancel, undo-cancel,
+        # rerun (returns a pre-filled form), remove and restore.
+        return _to_be_implemented(f"The {action} action", "B2, #32")
+
     return app
+
+
+def _error(message: str, status: int):
+    return jsonify({"error": message}), status
+
+
+def _to_be_implemented(what: str, story: str):
+    """Placeholder answer for endpoints whose permission checks exist but whose work doesn't yet."""
+    return jsonify({"error": f"{what} is to be implemented ({story}).", "to_be_implemented": True}), 501
 
 
 def _account_page(state: str, link: Optional[dict] = None, error: Optional[str] = None):

@@ -122,16 +122,26 @@ def sign_in_required() -> bool:
     return bool(current_app.config.get("RAVEL_REQUIRE_SIGN_IN")) or accounts.accounts_exist()
 
 
-def job_owner() -> str:
-    """Who owns a job started by this request: the signed-in actor.
+def acting_actor() -> Optional[dict]:
+    """Who this request acts for, for permission checks (ravel.permissions).
 
-    Without sign-in (a single-user install on localhost) the web UI acts for
-    the OS user running it, the same as the command line.
+    The signed-in actor. Without sign-in (a single-user install on localhost,
+    no accounts) the web UI acts for the OS user running it, with full rights,
+    the same as the command line. None if sign-in is required but missing,
+    which permission checks refuse.
     """
     actor = g.get("actor")
     if actor is not None:
-        return actor["username"]
-    return accounts.cli_owner()
+        return actor
+    if sign_in_required():
+        return None
+    return {"username": accounts.cli_owner(), "role": accounts.ADMIN, "local": True}
+
+
+def job_owner() -> str:
+    """Who owns a job started by this request: the actor it acts for."""
+    actor = acting_actor()
+    return actor["username"] if actor else accounts.cli_owner()
 
 
 def csrf_token() -> str:
