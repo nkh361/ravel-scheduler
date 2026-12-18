@@ -84,6 +84,14 @@ Web UI sign-in:
 3. Every request that changes something (anything but `GET`, `HEAD`, `OPTIONS`) needs the CSRF token, as the `csrf_token` form field or the `X-CSRF-Token` header (pages put it in `<meta name="csrf-token">`). Before sign-in the token is a double-submit cookie, `ravel_csrf`. Requests whose `Origin` doesn't match the host, or whose `Sec-Fetch-Site` is `cross-site`, are refused. The one-time account link page is exempt; its unguessable token does the same job.
 4. Wrong password and unknown username get the same message, and an unknown username still runs a scrypt check so the response takes as long.
 
+## Recipes
+`ravel/recipes.py` reads `~/.ravel/recipes/*.yaml` (and `*.yml`) into `Recipe` objects; the format is in the usage guide.
+1. `load_recipes()` lists the folder on every call, so new, changed and deleted files show up without a restart. Each file's parse result (recipe or error) is cached by path, mtime and size, so unchanged files aren't parsed again.
+2. YAML is read with a `SafeLoader` subclass that also refuses a key given twice. Files over 64 KiB or not UTF-8 are refused.
+3. The command is split into arguments once, when the file is read (`shlex.split`, or a YAML list taken as-is). Placeholders are plain `{field}` names inside one argument; attribute access, indexing, conversions and format specs are refused, as is a placeholder in the first argument. Every placeholder must name a field and every field must be used.
+4. A file with a mistake becomes a `RecipeProblem` (file name and plain message) and is skipped; the others still load. Problems go to `ravel recipes check` and, in `GET /api/recipes`, to admins only, along with the folder path.
+5. Filling a recipe with an actor's values, each value its own argument and checked against its field, is D2 (#42).
+
 ## Live Log Files
 While a job is running, its stdout and stderr are written in real time to `~/.ravel/logs/<job_id>.log` (both streams are merged into one file). This powers `ravel tail --follow`.
 

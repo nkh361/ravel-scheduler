@@ -4,7 +4,7 @@ from typing import Optional
 from flask import Flask, jsonify, make_response, render_template, request
 import psutil
 
-from ravel import accounts, permissions
+from ravel import accounts, permissions, recipes
 from ravel.daemon import daemon_running
 from ravel.store import count_jobs_by_status, get_job, list_jobs
 from ravel_web.auth import acting_actor, init_auth
@@ -79,6 +79,20 @@ def create_app(require_sign_in: bool = False) -> Flask:
         limit = int(request.args.get("limit", "50"))
         jobs = list_jobs(statuses)[:limit]
         return jsonify({"jobs": [_serialize_job(j) for j in jobs]})
+
+    @app.get("/api/recipes")
+    def recipe_list():
+        """The recipes anyone can start; admins also get the files that were skipped.
+
+        Read afresh on every request, so edited recipe files show up without a restart.
+        """
+        book = recipes.load_recipes()
+        data = {"recipes": [r.to_dict() for r in book.recipes.values()]}
+        actor = acting_actor()
+        if actor and actor.get("role") == accounts.ADMIN:
+            data["directory"] = book.directory
+            data["problems"] = [{"file": p.file, "message": p.message} for p in book.problems]
+        return jsonify(data)
 
     # --- Starting and changing jobs ---------------------------------------
     # Permissions (A4, #29) are checked here, on the server, before anything

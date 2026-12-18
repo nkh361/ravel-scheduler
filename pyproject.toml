@@ -9,7 +9,8 @@ dependencies = [
     "flask>=3.0",
     "psutil",
     "rich",
-    "docker"
+    "docker",
+    "pyyaml>=6"
 ]
 
 [project.scripts]

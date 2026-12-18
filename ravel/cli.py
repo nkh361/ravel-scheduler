@@ -667,6 +667,52 @@ def _prompt_create_admin(username: Optional[str] = None) -> None:
 
 
 @main.group()
+def recipes():
+    """Manage recipes: forms for starting jobs from the web UI"""
+    pass
+
+
+@recipes.command("check")
+@click.argument("file", required=False, type=click.Path(exists=True, dir_okay=False))
+def recipes_check(file: Optional[str]):
+    """Check every recipe file, or just FILE, and say what's wrong"""
+    from rich.markup import escape
+
+    from . import recipes as recipe_files
+
+    if file:
+        try:
+            recipe = recipe_files.load_recipe(file)
+        except recipe_files.RecipeError as exc:
+            console.print(f"[red]✗ {escape(os.path.basename(file))}:[/] {escape(str(exc))}")
+            sys.exit(1)
+        console.print(f"[green]✓ {escape(recipe.id)}[/] {escape(recipe.name)} {_recipe_summary(recipe)}")
+        return
+
+    book = recipe_files.load_recipes()
+    if not book.recipes and not book.problems:
+        console.print(f"No recipes yet. Add recipe files (.yaml) to {escape(book.directory)}")
+        return
+    for recipe in book.recipes.values():
+        console.print(f"[green]✓ {escape(recipe.id)}[/] {escape(recipe.name)} {_recipe_summary(recipe)}")
+    for problem in book.problems:
+        console.print(f"[red]✗ {escape(problem.file)}:[/] {escape(problem.message)}")
+    if book.problems:
+        count = len(book.problems)
+        console.print(
+            f"[yellow]{count} recipe file{'s' if count != 1 else ''} skipped. "
+            "Fix and save; the web UI picks up the change without a restart.[/]"
+        )
+        sys.exit(1)
+    console.print(f"[dim]All recipes in {escape(book.directory)} are fine.[/]")
+
+
+def _recipe_summary(recipe) -> str:
+    count = len(recipe.fields)
+    return f"[dim]({count} field{'s' if count != 1 else ''})[/]"
+
+
+@main.group()
 def user():
     """Manage who can use the web UI"""
     pass
