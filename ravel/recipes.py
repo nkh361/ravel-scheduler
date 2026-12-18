@@ -27,9 +27,18 @@ without restarting `ravel web`. A file with a mistake is skipped, and the
 reason is reported to admins and by `ravel recipes check`; the other recipes
 keep working.
 
-This module only reads and checks recipe files. Filling a recipe in with an
-actor's values (each value its own argument, never through a shell) is in
-D2 (#42).
+fill_recipe() turns a recipe and an actor's values into the argument list a
+job runs. It is the only way form values reach a command, and it is built so
+the form can't be used to run something else:
+
+- The command was split into arguments when the file was read; a value is
+  pasted into its own argument and can never add, remove or split one.
+- Jobs run without a shell, so ; | && $(...) and backticks mean nothing.
+- Every value is checked against its field: numbers must be numbers in range,
+  choices one of the listed ones, text free of control characters and not
+  starting with a dash (so it can't pose as an option like --delete), and
+  folders inside the folders the recipe allows, after following symlinks
+  and "..".
 """
 
 from __future__ import annotations
@@ -38,6 +47,7 @@ import os
 import re
 import shlex
 import string
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -558,3 +568,180 @@ def _is_inside(path: str, root: str) -> bool:
         return os.path.commonpath([path, root]) == root
     except ValueError:
         return False
+
+
+# --- Filling a recipe in -------------------------------------------------------------------
+
+MAX_NUMBER_CHARS = 40
+NUMBER_PATTERN = re.compile(r"^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$")
+
+
+class RecipeValuesError(Exception):
+    """Some values don't fit the recipe. ``errors`` has one entry per problem:
+    ``{"field": <field name>, "message": <plain words>}``."""
+
+    def __init__(self, errors: List[Dict[str, str]]):
+        super().__init__("; ".join(e["message"] for e in errors))
+        self.errors = errors
+
+
+@dataclass(frozen=True)
+class FilledRecipe:
+    recipe: Recipe
+    values: Dict[str, Any]  # each field's checked value
+    command: Tuple[str, ...]  # the arguments to run, one per template argument
+
+    @property
+    def gpus(self) -> int:
+        return self.recipe.gpus
+
+    @property
+    def timeout(self) -> Optional[int]:
+        return self.recipe.time_limit
+
+    @property
+    def cwd(self) -> str:
+        return self.recipe.working_dir
+
+
+def fill_recipe(recipe: Recipe, values: Optional[Dict[str, Any]] = None) -> FilledRecipe:
+    """Check ``values`` against the recipe's fields and build the command.
+
+    ``values`` maps field names to what was entered: text from a form, or
+    JSON strings and numbers. Missing or blank values take the field's default.
+    Raises RecipeValuesError listing every problem at once.
+    """
+    values = dict(values or {})
+    errors: List[Dict[str, str]] = []
+    for name in values:
+        if recipe.field(str(name)) is None:
+            errors.append({"field": str(name), "message": f"This recipe has no field called \"{name}\"."})
+
+    checked: Dict[str, Any] = {}
+    for spec in recipe.fields:
+        try:
+            checked[spec.name] = check_value(spec, values.get(spec.name))
+        except RecipeError as exc:
+            errors.append({"field": spec.name, "message": str(exc)})
+    if errors:
+        raise RecipeValuesError(errors)
+
+    command = tuple(_fill_argument(part, recipe, checked) for part in recipe.command)
+    return FilledRecipe(recipe=recipe, values=checked, command=command)
+
+
+def check_value(spec: Field, raw: Any) -> Any:
+    """The checked value for one field, or RecipeError saying what's wrong."""
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        if not spec.has_default:
+            raise RecipeError(f"{spec.label} is needed.")
+        if spec.type != FOLDER:
+            return spec.default
+        raw = spec.default  # checked again: a symlink may have changed since the file was read
+    if spec.type == NUMBER:
+        return _check_number(spec, raw)
+    if spec.type == CHOICE:
+        return _check_choice(spec, raw)
+    if spec.type == FOLDER:
+        return _check_folder(spec, raw)
+    return _check_text(spec, raw)
+
+
+def argument_text(value: Any) -> str:
+    """How a checked value is written into an argument."""
+    if isinstance(value, float):
+        return str(int(value)) if value.is_integer() else repr(value)
+    return str(value)
+
+
+def _fill_argument(part: str, recipe: Recipe, values: Dict[str, Any]) -> str:
+    # Pieced together from the template's own parse, never str.format(): a
+    # value is only ever pasted in, so braces inside it stay literal.
+    pieces = []
+    for literal, name, _, _ in string.Formatter().parse(part):
+        pieces.append(literal)
+        if name is not None:
+            pieces.append(argument_text(values[name]))
+    return "".join(pieces)
+
+
+def _example(spec: Field) -> str:
+    for candidate in (spec.default, spec.min, spec.max):
+        if _is_number(candidate):
+            return argument_text(int(candidate) if spec.whole else candidate)
+    return "5000" if spec.whole else "2.5"
+
+
+def _check_number(spec: Field, raw: Any) -> Any:
+    kind = "a whole number" if spec.whole else "a number"
+    if isinstance(raw, bool):
+        raise RecipeError(f"{spec.label} must be {kind}, like {_example(spec)}.")
+    if _is_number(raw):
+        number = raw
+    elif isinstance(raw, str):
+        text = raw.strip()
+        if "," in text and len(text) <= MAX_NUMBER_CHARS:
+            raise RecipeError(f"Write {spec.label.lower()} without commas, like {_example(spec)}.")
+        if len(text) > MAX_NUMBER_CHARS or not NUMBER_PATTERN.match(text):
+            raise RecipeError(f"{spec.label} must be {kind}, like {_example(spec)}.")
+        number = float(text) if any(c in text for c in ".eE") else int(text)
+    else:
+        raise RecipeError(f"{spec.label} must be {kind}, like {_example(spec)}.")
+
+    if isinstance(number, float) and (number != number or number in (float("inf"), float("-inf"))):
+        raise RecipeError(f"{spec.label} must be {kind}, like {_example(spec)}.")
+    if spec.whole:
+        if isinstance(number, float) and not number.is_integer():
+            raise RecipeError(f"{spec.label} must be a whole number, like {_example(spec)}.")
+        number = int(number)
+    if spec.min is not None and number < spec.min:
+        raise RecipeError(f"{spec.label} must be at least {argument_text(spec.min)}.")
+    if spec.max is not None and number > spec.max:
+        raise RecipeError(f"{spec.label} must be at most {argument_text(spec.max)}.")
+    return number
+
+
+def _check_choice(spec: Field, raw: Any) -> Any:
+    if not isinstance(raw, bool) and (isinstance(raw, str) or _is_number(raw)):
+        wanted = str(raw).strip()
+        for choice in spec.choices:
+            if str(choice) == wanted or (_is_number(raw) and _is_number(choice) and raw == choice):
+                return choice
+    options = ", ".join(str(c) for c in spec.choices)
+    raise RecipeError(f"{spec.label} must be one of: {options}.")
+
+
+def _bad_characters(text: str) -> bool:
+    return any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in text)
+
+
+def _check_text(spec: Field, raw: Any) -> str:
+    if isinstance(raw, bool) or not (isinstance(raw, str) or _is_number(raw)):
+        raise RecipeError(f"{spec.label} must be text.")
+    text = str(raw).strip()
+    if _bad_characters(text):
+        raise RecipeError(f"{spec.label} can't contain line breaks, tabs or other control characters.")
+    if text.startswith("-"):
+        raise RecipeError(f"{spec.label} can't start with a dash, so it can't be mistaken for an option.")
+    if len(text) < spec.min_length:
+        raise RecipeError(f"{spec.label} must be at least {spec.min_length} characters.")
+    if len(text) > spec.max_length:
+        raise RecipeError(f"{spec.label} can be at most {spec.max_length} characters.")
+    return text
+
+
+def _check_folder(spec: Field, raw: Any) -> str:
+    allowed = " or ".join(spec.within)
+    if not isinstance(raw, str):
+        raise RecipeError(f"{spec.label} must be a folder inside {allowed}.")
+    text = raw.strip()
+    if _bad_characters(text):
+        raise RecipeError(f"{spec.label} can't contain line breaks, tabs or other control characters.")
+    path = os.path.expanduser(text)
+    if not os.path.isabs(path):
+        raise RecipeError(f"{spec.label} must be a full path inside {allowed}, like {spec.within[0]}/my-run.")
+    # Follow symlinks and ".." on both sides, so neither can lead outside.
+    real = os.path.realpath(path)
+    if not any(_is_inside(real, os.path.realpath(root)) for root in spec.within):
+        raise RecipeError(f"{spec.label} must be inside {allowed}.")
+    return real

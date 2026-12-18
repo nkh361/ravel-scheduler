@@ -707,6 +707,47 @@ def recipes_check(file: Optional[str]):
     console.print(f"[dim]All recipes in {escape(book.directory)} are fine.[/]")
 
 
+@recipes.command("try")
+@click.argument("recipe_id")
+@click.argument("values", nargs=-1)
+def recipes_try(recipe_id: str, values: tuple[str]):
+    """Show the command a recipe would run with VALUES (name=value ...), without running it"""
+    from rich.markup import escape
+
+    from . import recipes as recipe_files
+
+    book = recipe_files.load_recipes()
+    recipe = book.get(recipe_id)
+    if recipe is None:
+        skipped = next((p for p in book.problems if os.path.splitext(p.file)[0] == recipe_id), None)
+        if skipped:
+            console.print(f"[red]{escape(skipped.file)} is skipped:[/] {escape(skipped.message)}")
+        else:
+            known = ", ".join(book.recipes) or "none yet"
+            console.print(f"[red]There's no recipe called {escape(recipe_id)}.[/] Recipes: {escape(known)}")
+        sys.exit(1)
+
+    entered = {}
+    for item in values:
+        name, sep, value = item.partition("=")
+        if not sep:
+            console.print(f"[red]Write each value as name=value, like rows=5000 (got {escape(item)}).[/]")
+            sys.exit(1)
+        entered[name.strip()] = value
+    try:
+        filled = recipe_files.fill_recipe(recipe, entered)
+    except recipe_files.RecipeValuesError as exc:
+        for error in exc.errors:
+            console.print(f"[red]✗ {escape(error['field'])}:[/] {escape(error['message'])}")
+        sys.exit(1)
+
+    console.print(f"[green]✓ {escape(recipe.name)}[/] would run, in {escape(filled.cwd)}:")
+    console.print(escape(shlex.join(filled.command)), soft_wrap=True)
+    console.print("[dim]One argument per line, exactly as the program receives them:[/]")
+    for index, arg in enumerate(filled.command):
+        console.print(f"  [dim]{index}[/] {escape(repr(arg))}", soft_wrap=True)
+
+
 def _recipe_summary(recipe) -> str:
     count = len(recipe.fields)
     return f"[dim]({count} field{'s' if count != 1 else ''})[/]"
