@@ -9,6 +9,7 @@ Every message in AccountError is written for the person who will read it
 (often not technical): it says what's wrong and what to do.
 """
 import base64
+import getpass
 import hashlib
 import hmac
 import re
@@ -37,6 +38,8 @@ LINK_LIFETIME = timedelta(days=7)
 MIN_PASSWORD_LENGTH = 10
 MAX_PASSWORD_LENGTH = 1024
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
+# Owner labels for jobs that no account started (see store.CLI_OWNER).
+RESERVED_USERNAMES = {store.CLI_OWNER}
 
 # scrypt cost: about 50 ms and 16 MiB per hash, the standard interactive setting.
 SCRYPT_N, SCRYPT_R, SCRYPT_P = 2**14, 8, 1
@@ -125,7 +128,26 @@ def check_username(username: str) -> str:
             f"\"{name}\" can't be used as a username. Use up to 32 letters, digits, "
             "dots, dashes or underscores, starting with a letter or digit (for example maya.lee)."
         )
+    if name.lower() in RESERVED_USERNAMES:
+        raise AccountError(
+            f"\"{name}\" is used by ravel itself to label jobs started from the command line. "
+            "Choose another username."
+        )
     return name
+
+
+def cli_owner() -> str:
+    """Who owns a job started from the command line on this machine.
+
+    The ravel account with the same name as the OS user, if there is one;
+    otherwise "cli".
+    """
+    try:
+        os_user = getpass.getuser()
+    except Exception:  # no login name (e.g. some containers)
+        return store.CLI_OWNER
+    user = get_user(os_user) if os_user else None
+    return user["username"] if user else store.CLI_OWNER
 
 
 def _now() -> datetime:

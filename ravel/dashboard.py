@@ -72,6 +72,7 @@ def _render_dashboard(
     table = Table(title="Jobs", show_lines=False)
     table.add_column("Status", no_wrap=True)
     table.add_column("ID", no_wrap=True)
+    table.add_column("Started by", no_wrap=True)
     table.add_column("GPUs", no_wrap=True)
     table.add_column("Priority", no_wrap=True)
     table.add_column("Created", no_wrap=True)
@@ -81,6 +82,7 @@ def _render_dashboard(
         table.add_row(
             "running",
             job["id"],
+            job.get("owner") or "-",
             str(job.get("gpus", "-")),
             str(job.get("priority", 0)),
             job.get("created_at", "-"),
@@ -90,6 +92,7 @@ def _render_dashboard(
         table.add_row(
             "queued",
             job["id"],
+            job.get("owner") or "-",
             str(job.get("gpus", "-")),
             str(job.get("priority", 0)),
             job.get("created_at", "-"),

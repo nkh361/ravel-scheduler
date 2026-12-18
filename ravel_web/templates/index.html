@@ -159,6 +159,13 @@
       </div>
     </div>
     <script>
+      // Job fields come from other actors: never insert them as HTML.
+      function esc(value) {
+        return String(value).replace(/[&<>"']/g, (c) => ({
+          "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+        })[c]);
+      }
+
       async function getJson(url) {
         const response = await fetch(url, { credentials: "same-origin" });
         if (response.status === 401) {
@@ -253,10 +260,10 @@
           el.innerHTML = `<div class="empty">No running or queued jobs.</div>`;
           return;
         }
-        let html = `<table><thead><tr><th>Status</th><th>ID</th><th>GPUs</th><th>Priority</th><th>Created</th><th>Command</th></tr></thead><tbody>`;
+        let html = `<table><thead><tr><th>Status</th><th>ID</th><th>Started by</th><th>GPUs</th><th>Priority</th><th>Created</th><th>Command</th></tr></thead><tbody>`;
         jobs.forEach((job) => {
           const cls = `status-${job.status}`;
-          html += `<tr><td class="${cls}">${job.status}</td><td>${job.id}</td><td>${job.gpus ?? "-"}</td><td>${job.priority ?? 0}</td><td>${job.created_at ?? "-"}</td><td>${job.command}</td></tr>`;
+          html += `<tr><td class="${cls}">${esc(job.status)}</td><td>${esc(job.id)}</td><td>${esc(job.owner ?? "-")}</td><td>${esc(job.gpus ?? "-")}</td><td>${esc(job.priority ?? 0)}</td><td>${esc(job.created_at ?? "-")}</td><td>${esc(job.command)}</td></tr>`;
         });
         html += `</tbody></table>`;
         el.innerHTML = html;

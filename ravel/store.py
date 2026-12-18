@@ -39,6 +39,11 @@ def job_exit_path(job_id: str) -> str:
 OUTPUT_TAIL_BYTES = 64 * 1024
 
 
+# Who started a job: a ravel username, or one of these when there is none.
+CLI_OWNER = "cli"  # started from the CLI by an OS user with no ravel account
+EARLIER_JOBS_OWNER = "earlier jobs"  # created before ravel recorded owners
+
+
 def truncation_note(omitted_bytes: int, log_path: str) -> str:
     return f"[... {omitted_bytes} earlier bytes not stored; full log: {log_path}]\n"
 
@@ -115,7 +120,8 @@ def _init_db(conn: sqlite3.Connection) -> None:
             retried_from TEXT,
             timeout INTEGER,
             max_retries INTEGER NOT NULL DEFAULT 0,
-            retry_count INTEGER NOT NULL DEFAULT 0
+            retry_count INTEGER NOT NULL DEFAULT 0,
+            owner TEXT
         );
         CREATE TABLE IF NOT EXISTS job_deps (
             job_id TEXT NOT NULL,
@@ -132,12 +138,19 @@ def _init_db(conn: sqlite3.Connection) -> None:
     _ensure_column(conn, "jobs", "max_retries", "INTEGER NOT NULL DEFAULT 0")
     _ensure_column(conn, "jobs", "retry_count", "INTEGER NOT NULL DEFAULT 0")
     _ensure_column(conn, "jobs", "pid_created", "REAL")
+    _ensure_column(conn, "jobs", "owner", "TEXT")
+    if version < 8:
+        conn.execute(
+            "UPDATE jobs SET owner = ? WHERE owner IS NULL", (EARLIER_JOBS_OWNER,)
+        )
     conn.executescript(
         """
         CREATE INDEX IF NOT EXISTS idx_jobs_status_created
             ON jobs(status, created_at);
         CREATE INDEX IF NOT EXISTS idx_jobs_priority_created
             ON jobs(priority, created_at);
+        CREATE INDEX IF NOT EXISTS idx_jobs_owner
+            ON jobs(owner);
         CREATE INDEX IF NOT EXISTS idx_job_deps_job
             ON job_deps(job_id);
         CREATE INDEX IF NOT EXISTS idx_job_deps_depends
@@ -181,7 +194,7 @@ def _init_db(conn: sqlite3.Connection) -> None:
         );
         """
     )
-    _set_schema_version(conn, 7)
+    _set_schema_version(conn, 8)
 
 
 def _trim_stored_output(conn: sqlite3.Connection) -> None:
@@ -259,6 +272,7 @@ def add_job(
     timeout: Optional[int] = None,
     max_retries: int = 0,
     retry_count: int = 0,
+    owner: str = CLI_OWNER,
 ) -> str:
     job_id = str(uuid.uuid4())[:8]
     created_at = datetime.now().isoformat(timespec="seconds")
@@ -267,8 +281,8 @@ def add_job(
             """
             INSERT INTO jobs (
                 id, command, gpus, priority, memory_tag, cwd, status, created_at,
-                retried_from, timeout, max_retries, retry_count
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                retried_from, timeout, max_retries, retry_count, owner
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 job_id,
@@ -283,6 +297,7 @@ def add_job(
                 timeout,
                 max_retries,
                 retry_count,
+                owner,
             ),
         )
         if depends_on:

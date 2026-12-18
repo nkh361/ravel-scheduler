@@ -1,5 +1,6 @@
 from typing import List, Optional
 
+from . import accounts
 from .store import add_job as _add_job, list_jobs as _list_jobs
 from .utils import console
 
@@ -19,7 +20,9 @@ def add_job(
     retried_from: Optional[str] = None,
     timeout: Optional[int] = None,
     max_retries: int = 0,
+    owner: Optional[str] = None,
 ) -> str:
+    """Queue a job. The owner defaults to whoever is at the command line."""
     job_id = _add_job(
         command,
         gpus=gpus,
@@ -30,6 +33,7 @@ def add_job(
         retried_from=retried_from,
         timeout=timeout,
         max_retries=max_retries,
+        owner=owner or accounts.cli_owner(),
     )
     if not DASHBOARD_MODE:
         console.print(
@@ -45,9 +49,9 @@ def list_jobs():
         return
     for job in queued:
         console.print(
-            f"[blue]QUEUED[/] {job['id']} :: {_format_command(job['command'])}"
+            f"[blue]QUEUED[/] {job['id']} ({job.get('owner') or '-'}) :: {_format_command(job['command'])}"
         )
     for job in running:
         console.print(
-            f"[bold green]RUNNING[/] {job['id']} :: {_format_command(job['command'])}"
+            f"[bold green]RUNNING[/] {job['id']} ({job.get('owner') or '-'}) :: {_format_command(job['command'])}"
         )

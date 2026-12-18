@@ -122,6 +122,18 @@ def sign_in_required() -> bool:
     return bool(current_app.config.get("RAVEL_REQUIRE_SIGN_IN")) or accounts.accounts_exist()
 
 
+def job_owner() -> str:
+    """Who owns a job started by this request: the signed-in actor.
+
+    Without sign-in (a single-user install on localhost) the web UI acts for
+    the OS user running it, the same as the command line.
+    """
+    actor = g.get("actor")
+    if actor is not None:
+        return actor["username"]
+    return accounts.cli_owner()
+
+
 def csrf_token() -> str:
     """The token forms and API calls must send back on this request."""
     actor = g.get("actor")

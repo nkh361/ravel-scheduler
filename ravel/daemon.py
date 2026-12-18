@@ -10,6 +10,7 @@ from typing import Mapping, Optional
 
 from . import procs, runner
 from .store import (
+    CLI_OWNER,
     add_job,
     db_path,
     get_job,
@@ -259,6 +260,7 @@ def _finish_job(
                 timeout=job.get("timeout"),
                 max_retries=max_retries,
                 retry_count=retry_count + 1,
+                owner=job.get("owner") or CLI_OWNER,
             )
 
 
