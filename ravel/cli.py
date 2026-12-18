@@ -819,8 +819,9 @@ def logs(limit: int, only_failed: bool, only_passed: bool, only_blocked:bool, st
         rc_text = "-" if rc is None else str(rc)
         cwd = job.get("cwd") or "-"
         extra = f" cwd={cwd}" if raw_status == "failed" else ""
+        owner = job.get("owner") or "-"
         console.print(
-            f"{job['id']} {status} rc={rc_text} "
+            f"{job['id']} {status} rc={rc_text} owner={owner} "
             f"created={created} finished={finished}{extra} :: {cmd}"
         )
 

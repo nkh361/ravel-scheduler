@@ -109,6 +109,7 @@ def _serialize_job(job: dict) -> dict:
     return {
         "id": job["id"],
         "status": job["status"],
+        "owner": job.get("owner"),
         "gpus": job.get("gpus"),
         "priority": job.get("priority", 0),
         "created_at": job.get("created_at"),

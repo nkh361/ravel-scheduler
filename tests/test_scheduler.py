@@ -683,7 +683,7 @@ def test_auto_retry_creates_new_job_on_failure(monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(subprocess, "Popen", _make_fake_proc_fail_factory(calls))
 
-    job_id = add_job(["echo", "fail"], gpus=1, max_retries=2)
+    job_id = add_job(["echo", "fail"], gpus=1, max_retries=2, owner="maya")
     run_once(inline=True)
 
     job = get_job(job_id)
@@ -695,6 +695,7 @@ def test_auto_retry_creates_new_job_on_failure(monkeypatch, tmp_path):
     assert retry_job["retried_from"] == job_id
     assert retry_job["retry_count"] == 1
     assert retry_job["max_retries"] == 2
+    assert retry_job["owner"] == "maya"  # an automatic retry keeps its owner
 
 
 def test_auto_retry_exhausts_after_max_retries(monkeypatch, tmp_path):

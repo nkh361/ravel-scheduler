@@ -45,6 +45,7 @@ Key fields:
 12. `max_retries` (int, default 0): How many times the daemon will auto-requeue on failure.
 13. `retry_count` (int, default 0): How many auto-retries have been attempted so far.
 14. `pid`, `pid_created` (nullable): The job wrapper's PID and its process start time, set while the job runs. The start time is used to tell whether the PID still belongs to the job.
+15. `owner` (string): Who started the job. A job from the web UI belongs to the signed-in account. A job from the CLI belongs to the ravel account with the same name as the OS user (ignoring case), or to `cli` if there is none; `cli` can't be used as a username. `ravel retry` gives the new job to whoever ran it; an automatic retry keeps the failed job's owner. Jobs created before schema 8 are labelled `earlier jobs`.
 
 Table: `job_deps`
 1. `job_id` (string): The dependent job.
