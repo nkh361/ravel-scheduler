@@ -21,7 +21,7 @@ This guide explains how to install and use Ravel from the CLI, including common 
 5. Memory tags for resource limits:
    - `ravel run --memory-tag large "python3 path/to/script.py"`
 6. Job timeout (kill if it runs longer than N seconds):
-   - `ravel run --timeout 3600 "python3 path/to/script.py"`
+   - `ravel run --timeout 1h "python3 path/to/script.py"` (seconds, or like `90s`, `30m`, `2h`)
    - Timed-out jobs are marked `failed` with `stderr` containing `"timed out after Ns"`.
    - Timeout is inherited when using `ravel retry`.
 7. Auto-retry on failure (re-queues automatically up to N times):
@@ -63,7 +63,8 @@ This guide explains how to install and use Ravel from the CLI, including common 
    - Each line is executed as-is via `/bin/bash -lc` (no re-quoting).
    - Ravelfile format:
      - `JOB <command>`
-     - `SET PRIORITY <value>`, `SET GPUS <value>`, `SET MEMORY <value>`, `SET TIMEOUT <seconds>`, `SET RETRIES <n>`
+     - `SET PRIORITY <value>`, `SET GPUS <value>`, `SET MEMORY <value>`, `SET TIMEOUT <seconds or 30m>`, `SET RETRIES <n>`
+     - If any line has a mistake (like `gpus=abc`), `ravel submit` lists every one and queues nothing.
      - Inline metadata: `JOB name=... priority=... gpus=... memory=... timeout=... retries=... after=... -- <command>`
    - `after=` can reference `name=` entries or existing job IDs.
    - Relative paths resolve from the directory containing the batch file.

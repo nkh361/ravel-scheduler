@@ -130,7 +130,7 @@ What a form can't do: each value fills in its own argument and jobs never go thr
    - `ravel run --priority 10 "python3 path/to/script.py"` (higher runs first)
    - `ravel run --after <job_id> "python3 path/to/script.py"` (DAG dependency)
    - `ravel run --memory-tag large "python3 path/to/script.py"` (resource tag)
-   - `ravel run --timeout 3600 "python3 path/to/script.py"` (kill after 1 hour)
+   - `ravel run --timeout 1h "python3 path/to/script.py"` (stop it after 1 hour; seconds, or like `90s`, `30m`, `2h`)
    - `ravel run --retries 3 "python3 path/to/script.py"` (auto-retry up to 3 times on failure)
 2. List queued/running jobs:
    - `ravel queue`

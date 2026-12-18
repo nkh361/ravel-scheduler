@@ -4,10 +4,10 @@ from typing import Optional
 from flask import Flask, jsonify, make_response, render_template, request
 import psutil
 
-from ravel import accounts, permissions, recipes
-from ravel.daemon import daemon_running
-from ravel.store import count_jobs_by_status, get_job, list_jobs
-from ravel_web.auth import acting_actor, init_auth
+from ravel import accounts, jobspec, permissions, recipes
+from ravel.daemon import daemon_running, start_daemon
+from ravel.store import add_job, count_jobs_by_status, get_job, list_jobs
+from ravel_web.auth import acting_actor, init_auth, job_owner
 
 
 def create_app(require_sign_in: bool = False) -> Flask:
@@ -96,11 +96,17 @@ def create_app(require_sign_in: bool = False) -> Flask:
 
     # --- Starting and changing jobs ---------------------------------------
     # Permissions (A4, #29) are checked here, on the server, before anything
-    # else. What each endpoint then does is TO BE IMPLEMENTED: starting jobs
-    # in B1 (#31), the job actions in B2 (#32). Until then they answer 501.
+    # else. The job actions are TO BE IMPLEMENTED in B2 (#32); until then
+    # they answer 501.
 
     @app.post("/api/jobs")
     def start_job():
+        """Start a job from a recipe, ``{"recipe": id, "fields": {...}}``, or
+        (power users and admins) a typed command, ``{"command": "...", "gpus": 1,
+        "time_limit": "30m", "working_dir": "~/project"}``.
+
+        201 with the queued job; 400 with ``errors``, one per field, in plain words.
+        """
         body = request.get_json(silent=True)
         if not isinstance(body, dict):
             return _error("Send the job as JSON: a recipe with its fields, or a command.", 400)
@@ -108,9 +114,16 @@ def create_app(require_sign_in: bool = False) -> Flask:
         problem = permissions.start_problem(acting_actor(), kind)
         if problem:
             return _error(problem, 403)
-        # TODO(B1, #31): validate the recipe fields or command and queue the
-        # job, owned by ravel_web.auth.job_owner().
-        return _to_be_implemented("Starting jobs from the web UI", "B1, #31")
+        try:
+            spec = jobspec.command_job(body) if kind == permissions.COMMAND else jobspec.recipe_job(body)
+        except jobspec.JobSpecError as exc:
+            count = len(exc.errors)
+            summary = "Fix this and try again." if count == 1 else f"Fix these {count} things and try again."
+            return jsonify({"error": summary, "errors": exc.errors}), 400
+
+        job_id = add_job(**spec, owner=job_owner())
+        _ensure_daemon()
+        return jsonify({"job": _serialize_job(get_job(job_id)), "message": f"Job {job_id} is queued."}), 201
 
     @app.post("/api/jobs/<job_id>/<action>")
     def job_action(job_id: str, action: str):
@@ -127,6 +140,12 @@ def create_app(require_sign_in: bool = False) -> Flask:
         return _to_be_implemented(f"The {action} action", "B2, #32")
 
     return app
+
+
+def _ensure_daemon() -> None:
+    """Start the daemon if it isn't running, so a queued job actually runs."""
+    if not daemon_running():
+        start_daemon()
 
 
 def _error(message: str, status: int):
@@ -165,6 +184,10 @@ def _serialize_job(job: dict) -> dict:
         "id": job["id"],
         "status": job["status"],
         "owner": job.get("owner"),
+        "recipe": job.get("recipe"),
+        "recipe_values": job.get("recipe_values"),
+        "time_limit": job.get("timeout"),
+        "working_dir": job.get("cwd"),
         "gpus": job.get("gpus"),
         "priority": job.get("priority", 0),
         "created_at": job.get("created_at"),

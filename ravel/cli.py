@@ -5,6 +5,7 @@ import time
 from typing import Optional
 
 import click
+from rich.markup import escape
 
 from . import procs
 from .daemon import daemon_running, daemon_status, start_daemon, stop_daemon
@@ -26,7 +27,7 @@ def main():
     help="Job ID(s) that must finish before this runs (repeatable)",
 )
 @click.option("--memory-tag", "--mem", default=None, help="Memory tag for limits")
-@click.option("--timeout", "-t", default=None, type=int, help="Kill job after this many seconds")
+@click.option("--timeout", "-t", default=None, help="Stop the job after this long: seconds, or like 30m or 2h")
 @click.option("--retries", default=0, type=int, help="Auto-retry on failure up to N times")
 @click.option("--dash", is_flag=True, help="Display the dashboard")
 @click.option(
@@ -40,25 +41,35 @@ def run(
     priority: int,
     after: tuple[str],
     memory_tag: Optional[str],
-    timeout: Optional[int],
+    timeout: Optional[str],
     retries: int,
     dash: bool,
     no_wait: bool,
 ):
     """Run a command or .py file"""
-    cmd_str = command[0]
+    from . import jobspec
+
+    # One quoted string ("python3 x.py --n 5") is split like the web UI does;
+    # several words were already split by your shell and are kept as given.
+    text = command[0] if len(command) == 1 else shlex.join(command)
+    errors = []
+    try:
+        cmd_list = jobspec.parse_command(text, os.getcwd())
+    except ValueError as exc:
+        errors.append(str(exc))
+    try:
+        options = jobspec.check_job_options(gpus=gpus, priority=priority, time_limit=timeout, retries=retries)
+    except jobspec.JobSpecError as exc:
+        errors.extend(e["message"] for e in exc.errors)
+    if errors:
+        for message in errors:
+            console.print(f"[red]{escape(message)}[/]")
+        sys.exit(1)
+    gpus, priority, timeout, retries = (options[k] for k in ("gpus", "priority", "time_limit", "retries"))
+
     if dash:
         import ravel.scheduler as sched
         sched.DASHBOARD_MODE = True
-
-    if cmd_str.endswith(".py"):
-        full_path = os.path.abspath(cmd_str)
-        cmd_list = ["python3", full_path]
-    else:
-        cmd_list = shlex.split(cmd_str)
-        if len(cmd_list) >= 2 and cmd_list[1].endswith(".py"):
-            if not os.path.isabs(cmd_list[1]):
-                cmd_list[1] = os.path.abspath(cmd_list[1])
 
     depends_on = list(after) if after else None
     job_id = add_job(
@@ -306,6 +317,8 @@ def retry(job_id: str, no_wait: bool):
         cwd=job.get("cwd"),
         retried_from=job_id,
         timeout=job.get("timeout"),
+        recipe=job.get("recipe"),
+        recipe_values=job.get("recipe_values"),
     )
 
     if not daemon_running():
@@ -321,25 +334,47 @@ def retry(job_id: str, no_wait: bool):
 @click.option("--gpus", "-g", default=1, help="Number of GPUs")
 @click.option("--priority", "-p", default=0, help="Higher runs first")
 @click.option("--memory-tag", "--mem", default=None, help="Memory tag for limits")
-@click.option("--timeout", "-t", default=None, type=int, help="Kill each job after this many seconds")
+@click.option("--timeout", "-t", default=None, help="Stop each job after this long: seconds, or like 30m or 2h")
 @click.option("--retries", default=0, type=int, help="Auto-retry each job on failure up to N times")
 @click.option("--no-wait", is_flag=True, help="Enqueue jobs and exit immediately")
-def submit(file: str, gpus: int, priority: int, memory_tag: Optional[str], timeout: Optional[int], retries: int, no_wait: bool):
+def submit(file: str, gpus: int, priority: int, memory_tag: Optional[str], timeout: Optional[str], retries: int, no_wait: bool):
     """Submit a batch of jobs from a text file"""
+    from . import jobspec
     from .store import add_dependencies
 
     with open(file, "r") as handle:
         lines = handle.read().splitlines()
 
+    try:
+        options = jobspec.check_job_options(gpus=gpus, priority=priority, time_limit=timeout, retries=retries)
+    except jobspec.JobSpecError as exc:
+        for error in exc.errors:
+            console.print(f"[red]{escape(error['message'])}[/]")
+        sys.exit(1)
     defaults = {
-        "gpus": gpus,
-        "priority": priority,
+        "gpus": options["gpus"],
+        "priority": options["priority"],
         "memory_tag": memory_tag,
-        "timeout": timeout,
-        "max_retries": retries,
+        "timeout": options["time_limit"],
+        "max_retries": options["retries"],
     }
 
-    jobs = _collect_submit_jobs(lines, defaults)
+    # Check the whole file first: queue nothing if any line has a mistake.
+    errors: list[str] = []
+    jobs = _collect_submit_jobs(lines, defaults, errors=errors)
+    parsed_jobs = []
+    for idx, raw in enumerate(jobs, start=1):
+        try:
+            parsed_jobs.append(_parse_submit_line(
+                raw, defaults["gpus"], defaults["priority"], defaults["memory_tag"], defaults["timeout"], defaults["max_retries"]
+            ))
+        except ValueError as exc:
+            errors.append(f"job {idx}: {exc}")
+    if errors:
+        console.print("[red]Nothing was queued, because of these mistakes:[/]")
+        for err in errors:
+            console.print(f"- {escape(err)}")
+        sys.exit(1)
 
     if not jobs:
         console.print("[yellow]No jobs found in file.[/]")
@@ -347,11 +382,6 @@ def submit(file: str, gpus: int, priority: int, memory_tag: Optional[str], timeo
 
     if not daemon_running():
         start_daemon()
-
-    parsed_jobs = [
-        _parse_submit_line(raw, defaults["gpus"], defaults["priority"], defaults["memory_tag"], defaults["timeout"], defaults["max_retries"])
-        for raw in jobs
-    ]
 
     job_ids = []
     name_to_id: dict[str, str] = {}
@@ -399,8 +429,8 @@ def validate(file: str):
     for idx, raw in enumerate(jobs, start=1):
         try:
             entry = _parse_submit_line(raw, defaults["gpus"], defaults["priority"], defaults["memory_tag"])
-        except Exception as exc:
-            errors.append(f"job {idx}: failed to parse metadata ({exc})")
+        except ValueError as exc:
+            errors.append(f"job {idx}: {exc}")
             continue
         parsed.append(entry)
 
@@ -416,7 +446,7 @@ def validate(file: str):
     if errors:
         console.print("[red]Invalid Ravelfile/jobs file:[/]")
         for err in errors:
-            console.print(f"- {err}")
+            console.print(f"- {escape(err)}")
         raise SystemExit(1)
 
     console.print("[green]Ravelfile/jobs file is valid.[/]")
@@ -446,6 +476,8 @@ def _parse_submit_line(
     after: list[str] = []
 
     if meta:
+        from . import jobspec
+
         parts = [p for p in meta.split() if p]
         for part in parts:
             if "=" not in part:
@@ -453,32 +485,26 @@ def _parse_submit_line(
             key, value = part.split("=", 1)
             key = key.strip().lower()
             value = value.strip()
-            if key == "gpus":
+            setting = _RAVELFILE_SETTINGS.get(key)
+            if setting:
                 try:
-                    gpus = int(value)
-                except ValueError:
-                    pass
-            elif key == "priority":
-                try:
-                    priority = int(value)
-                except ValueError:
-                    pass
-            elif key in {"memory", "mem", "memory_tag"}:
-                memory_tag = value or None
+                    checked = jobspec.check_setting(setting, value)
+                except ValueError as exc:
+                    raise ValueError(f"{key}={value}: {exc}") from None
+                if setting == jobspec.GPUS:
+                    gpus = checked
+                elif setting == jobspec.PRIORITY:
+                    priority = checked
+                elif setting == jobspec.MEMORY_TAG:
+                    memory_tag = checked
+                elif setting == jobspec.TIMEOUT:
+                    timeout = checked
+                else:
+                    max_retries = checked
             elif key == "name":
                 name = value or None
             elif key in {"after", "depends"}:
                 after = [v.strip() for v in value.split(",") if v.strip()]
-            elif key == "timeout":
-                try:
-                    timeout = int(value)
-                except ValueError:
-                    pass
-            elif key in {"retries", "max_retries"}:
-                try:
-                    max_retries = int(value)
-                except ValueError:
-                    pass
 
     return {
         "command": command,
@@ -497,37 +523,39 @@ def _shell_command(command: str) -> list[str]:
         return ["powershell", "-NoProfile", "-Command", command]
     return ["/bin/bash", "-lc", command]
 
-def _apply_ravelfile_set(line: str, defaults: dict) -> bool:
+# Ravelfile setting names, for SET lines and name=value metadata.
+_RAVELFILE_SETTINGS = {
+    "gpus": "gpus",
+    "priority": "priority",
+    "memory": "memory_tag",
+    "mem": "memory_tag",
+    "memory_tag": "memory_tag",
+    "timeout": "time_limit",
+    "retries": "retries",
+    "max_retries": "retries",
+}
+# Where each checked setting goes in the defaults dict.
+_DEFAULTS_KEYS = {"gpus": "gpus", "priority": "priority", "memory_tag": "memory_tag", "time_limit": "timeout", "retries": "max_retries"}
+
+
+def _apply_ravelfile_set(line: str, defaults: dict) -> Optional[str]:
+    """Apply a SET line to the defaults. Returns what's wrong with it, or None."""
+    from . import jobspec
+
     parts = line.split(None, 2)
     if len(parts) < 3:
-        return False
+        return "SET needs a setting and a value, like SET GPUS 1"
     key = parts[1].strip().lower()
     value = parts[2].strip()
-    if key == "gpus":
-        try:
-            defaults["gpus"] = int(value)
-        except ValueError:
-            return False
-    elif key == "priority":
-        try:
-            defaults["priority"] = int(value)
-        except ValueError:
-            return False
-    elif key in {"memory", "mem", "memory_tag"}:
-        defaults["memory_tag"] = value or None
-    elif key == "timeout":
-        try:
-            defaults["timeout"] = int(value)
-        except ValueError:
-            return False
-    elif key in {"retries", "max_retries"}:
-        try:
-            defaults["max_retries"] = int(value)
-        except ValueError:
-            return False
-    else:
-        return False
-    return True
+    setting = _RAVELFILE_SETTINGS.get(key)
+    if not setting:
+        known = ", ".join(sorted(k.upper() for k in ("gpus", "priority", "memory", "timeout", "retries")))
+        return f"SET {parts[1]} isn't a setting; use one of {known}"
+    try:
+        defaults[_DEFAULTS_KEYS[setting]] = jobspec.check_setting(setting, value)
+    except ValueError as exc:
+        return f"SET {parts[1]} {value}: {exc}"
+    return None
 
 
 def _collect_submit_jobs(
@@ -548,9 +576,9 @@ def _collect_submit_jobs(
             continue
 
         if line.upper().startswith("SET "):
-            if not _apply_ravelfile_set(line, defaults):
-                if errors is not None:
-                    errors.append(f"line {idx + 1}: invalid SET directive")
+            problem = _apply_ravelfile_set(line, defaults)
+            if problem and errors is not None:
+                errors.append(f"line {idx + 1}: {problem}")
             idx += 1
             continue
 

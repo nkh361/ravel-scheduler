@@ -126,7 +126,9 @@ def _init_db(conn: sqlite3.Connection) -> None:
             timeout INTEGER,
             max_retries INTEGER NOT NULL DEFAULT 0,
             retry_count INTEGER NOT NULL DEFAULT 0,
-            owner TEXT
+            owner TEXT,
+            recipe TEXT,
+            recipe_values TEXT
         );
         CREATE TABLE IF NOT EXISTS job_deps (
             job_id TEXT NOT NULL,
@@ -144,6 +146,8 @@ def _init_db(conn: sqlite3.Connection) -> None:
     _ensure_column(conn, "jobs", "retry_count", "INTEGER NOT NULL DEFAULT 0")
     _ensure_column(conn, "jobs", "pid_created", "REAL")
     _ensure_column(conn, "jobs", "owner", "TEXT")
+    _ensure_column(conn, "jobs", "recipe", "TEXT")
+    _ensure_column(conn, "jobs", "recipe_values", "TEXT")
     if version < 8:
         conn.execute(
             "UPDATE jobs SET owner = ? WHERE owner IS NULL", (EARLIER_JOBS_OWNER,)
@@ -199,7 +203,7 @@ def _init_db(conn: sqlite3.Connection) -> None:
         );
         """
     )
-    _set_schema_version(conn, 8)
+    _set_schema_version(conn, 9)
 
 
 def _trim_stored_output(conn: sqlite3.Connection) -> None:
@@ -278,7 +282,11 @@ def add_job(
     max_retries: int = 0,
     retry_count: int = 0,
     owner: str = CLI_OWNER,
+    recipe: Optional[str] = None,
+    recipe_values: Optional[Dict] = None,
 ) -> str:
+    """Queue a job. ``recipe`` and ``recipe_values`` record the recipe and the
+    checked values it was started from, so it can be rerun from a form."""
     job_id = str(uuid.uuid4())[:8]
     created_at = datetime.now().isoformat(timespec="seconds")
     with _connect() as conn:
@@ -286,8 +294,9 @@ def add_job(
             """
             INSERT INTO jobs (
                 id, command, gpus, priority, memory_tag, cwd, status, created_at,
-                retried_from, timeout, max_retries, retry_count, owner
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                retried_from, timeout, max_retries, retry_count, owner,
+                recipe, recipe_values
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 job_id,
@@ -303,6 +312,8 @@ def add_job(
                 max_retries,
                 retry_count,
                 owner,
+                recipe,
+                json.dumps(recipe_values) if recipe_values is not None else None,
             ),
         )
         if depends_on:
@@ -647,4 +658,6 @@ def _row_to_job(row: sqlite3.Row) -> Dict:
     job["gpus_assigned"] = (
         json.loads(job["gpus_assigned"]) if job["gpus_assigned"] else []
     )
+    if job.get("recipe_values"):
+        job["recipe_values"] = json.loads(job["recipe_values"])
     return job
