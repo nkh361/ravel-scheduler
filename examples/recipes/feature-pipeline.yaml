@@ -1,0 +1,35 @@
+# A test recipe for examples/feature_pipeline.py.
+# Copy it into ~/.ravel/recipes/ (or $RAVEL_STATE_DIR/recipes/) to use it,
+# and set working_dir to wherever you cloned ravel-scheduler.
+name: Feature pipeline
+description: Builds features from synthetic records. CPU only, takes about a second.
+command: python3 examples/feature_pipeline.py --rows {rows} --dim {dim} --sleep {sleep} --seed {seed}
+working_dir: ~/Documents/ravel-scheduler
+gpus: 0
+time_limit: 10m
+fields:
+  rows:
+    type: number
+    label: Records
+    whole: true
+    min: 100
+    max: 1000000
+    default: 5000
+    help: How many synthetic records to generate.
+  dim:
+    type: choice
+    label: Embedding size
+    choices: [32, 64, 128]
+    default: 64
+  sleep:
+    type: number
+    label: Pause between steps (seconds)
+    min: 0
+    max: 5
+    default: 0.2
+    help: Makes the job run longer, so you can watch it.
+  seed:
+    type: number
+    whole: true
+    default: 7
+    help: Same seed, same results.

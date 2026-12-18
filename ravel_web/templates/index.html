@@ -125,6 +125,15 @@
         color: var(--muted);
         font-size: 12px;
       }
+      .recipe-problems {
+        margin: 0 24px 16px;
+        padding: 12px 16px;
+        border: 1px solid var(--warn);
+        border-radius: 8px;
+        font-size: 13px;
+      }
+      .recipe-problems ul { margin: 6px 0 0; padding-left: 18px; }
+      .recipe-problems code { font-size: 12px; }
       @media (max-width: 960px) {
         .grid { grid-template-columns: 1fr; }
       }
@@ -148,6 +157,7 @@
         <div class="counts" id="counts"></div>
       </div>
     </header>
+    <div class="recipe-problems" id="recipe-problems" hidden></div>
     <div class="grid">
       <div class="panel">
         <h3>Resources</h3>
@@ -283,6 +293,19 @@
         renderResources(resources);
         renderFilters();
         await refreshJobs();
+        renderRecipeProblems(await getJson("/api/recipes"));
+      }
+
+      // Only admins are sent recipe problems; they're the ones who can fix them.
+      function renderRecipeProblems(data) {
+        const el = document.getElementById("recipe-problems");
+        const problems = data.problems || [];
+        el.hidden = problems.length === 0;
+        if (problems.length === 0) return;
+        const files = problems.length === 1 ? "1 recipe file has" : `${problems.length} recipe files have`;
+        el.innerHTML = `<strong>${files} a problem and ${problems.length === 1 ? "is" : "are"} hidden from the recipe list.</strong>
+          Fix the file in <code>${esc(data.directory)}</code> and save; this updates by itself.
+          <ul>${problems.map((p) => `<li><code>${esc(p.file)}</code>: ${esc(p.message)}</li>`).join("")}</ul>`;
       }
 
       refresh();

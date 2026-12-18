@@ -15,6 +15,11 @@ def _state_dir() -> str:
     )
 
 
+def state_dir() -> str:
+    """Where ravel keeps its database, logs and recipes (~/.ravel by default)."""
+    return _state_dir()
+
+
 def db_path() -> str:
     return os.environ.get("RAVEL_DB_PATH", os.path.join(_state_dir(), "ravel.db"))
 

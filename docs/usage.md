@@ -97,6 +97,51 @@ Signing in:
 - A password reset signs that account out everywhere.
 - If accounts exist but no one has chosen a password yet, the sign-in page says so; run `ravel user create-admin <username>` on the machine to get in.
 
+## Recipes
+A recipe turns a command into a simple form, so teammates can start a job by filling in a few fields instead of typing a command. Admins write them as YAML files in `~/.ravel/recipes/`; the file name (lowercase, like `features.yaml`) becomes the recipe's id.
+
+```yaml
+name: Feature pipeline
+description: Builds features from synthetic records.
+command: python examples/feature_pipeline.py --rows {rows} --dim {dim} --seed {seed}
+working_dir: ~/ravel-scheduler   # where the job runs (default: your home folder)
+gpus: 0                          # default 1
+time_limit: 30m                  # like 90s, 30m, 2h or 1h 30m; leave out for no limit
+fields:
+  rows:
+    type: number
+    whole: true                  # no decimals
+    min: 100
+    max: 1000000
+    default: 5000
+    help: How many records to generate.
+  dim:
+    type: choice
+    label: Embedding size
+    choices: [32, 64, 128]
+    default: 64
+  seed:
+    type: number
+    whole: true
+    default: 7
+    help: Same seed, same results.
+```
+
+A `folder` field works the same way, with `within` listing the folders its value must be inside:
+
+```yaml
+  out:
+    type: folder
+    within: [~/results, /data/shared]
+    default: ~/results
+```
+
+- Each `{name}` in the command is filled from the field of that name, and every field must be used. The command's first word can't be a placeholder. Write `{{` or `}}` for a literal brace.
+- Field types: `text` (`min_length`, `max_length`, default 200), `number` (`min`, `max`, `whole`), `choice` (`choices`) and `folder` (`within`, required). Every field can have a `label` (shown on the form; defaults to the name), `help` and `default`. A field without a default must be filled in.
+- YAML reads `yes`, `no`, `on` and `off` as true/false: put them in quotes to use them as words.
+- `ravel recipes check` checks every recipe and says what's wrong with any that are skipped; `ravel recipes check draft.yaml` checks one file before you copy it in. Admins also see skipped files on the web dashboard.
+- Edits are picked up as soon as you save; there's no need to restart `ravel web`.
+
 ## Daemon Controls
 1. Start the daemon:
    - `ravel daemon start`
