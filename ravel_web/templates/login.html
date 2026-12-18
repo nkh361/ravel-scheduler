@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block content %}
+      <h1>Sign in to Ravel</h1>
+
+      {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
+
+      {% if not anyone_can_sign_in %}
+        <p class="error" role="alert">
+          No one can sign in yet, because no account has a password. If you were sent an invite
+          link, open it to choose your password. The person who runs this machine can also run
+          <code>ravel user create-admin</code>.
+        </p>
+      {% else %}
+        {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+
+        <form method="post" action="{{ url_for('login', next=next_path) }}" novalidate>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+          <label for="username">Username</label>
+          <input id="username" name="username" type="text" value="{{ username }}"
+                 autocomplete="username" autocapitalize="none" spellcheck="false" required
+                 {% if not username %}autofocus{% endif %} />
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password"
+                 required {% if username %}autofocus{% endif %} />
+          <label class="show"><input id="show" type="checkbox" /> Show password</label>
+          <button type="submit">Sign in</button>
+        </form>
+        <p class="help">Forgot your password? Ask your admin for a reset link.</p>
+        <script>
+          document.getElementById("show").addEventListener("change", (event) => {
+            document.getElementById("password").type = event.target.checked ? "text" : "password";
+          });
+        </script>
+      {% endif %}
+{% endblock %}

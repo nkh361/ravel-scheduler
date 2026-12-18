@@ -166,9 +166,22 @@ def _init_db(conn: sqlite3.Connection) -> None:
             used_at TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_user_links_user ON user_links(user_id);
+        CREATE TABLE IF NOT EXISTS sessions (
+            token_hash TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            csrf_token TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+        CREATE TABLE IF NOT EXISTS login_failures (
+            username TEXT PRIMARY KEY COLLATE NOCASE,
+            failures INTEGER NOT NULL DEFAULT 0,
+            paused_until TEXT
+        );
         """
     )
-    _set_schema_version(conn, 6)
+    _set_schema_version(conn, 7)
 
 
 def _trim_stored_output(conn: sqlite3.Connection) -> None:

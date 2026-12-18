@@ -7,10 +7,17 @@ import psutil
 from ravel import accounts
 from ravel.daemon import daemon_running
 from ravel.store import count_jobs_by_status, list_jobs
+from ravel_web.auth import init_auth
 
 
-def create_app() -> Flask:
+def create_app(require_sign_in: bool = False) -> Flask:
+    """Build the web app.
+
+    ``require_sign_in`` forces sign-in even before any account exists; `ravel
+    web` sets it when listening beyond this computer.
+    """
     app = Flask(__name__)
+    init_auth(app, require_sign_in=require_sign_in)
 
     @app.get("/")
     def index():
