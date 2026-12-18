@@ -72,6 +72,21 @@ This guide explains how to install and use Ravel from the CLI, including common 
 15. Validate a Ravelfile/jobs file:
    - `ravel validate Ravelfile`
 
+## Sharing the web UI with your team
+The web UI is open to anyone on this computer while it listens only on `127.0.0.1` (the default). To let teammates in, it needs accounts:
+
+1. Start it on your network address, for example `ravel web --host 0.0.0.0`. The first time, it asks you to create the admin account: you choose a username and password.
+   - On a server without an interactive terminal, run `ravel user create-admin <username>` first.
+2. Invite each person: `ravel user invite maya` prints a link. Send it to them privately; it works once and expires after 7 days. They open it, choose a password (at least 10 characters), and they're set.
+   - `--role member` (the default) can start jobs from recipes and manage their own jobs.
+   - `--role power-user` can also type their own commands.
+   - `--role admin` can invite people and manage everyone's jobs.
+   - The link uses the address the web UI last started on. Use `--url http://gpu-box:8000` (or set `RAVEL_WEB_URL`) to give a different one.
+3. See everyone and their status: `ravel user list`.
+4. Someone forgot their password: `ravel user reset-password maya` turns their old password off straight away and prints a new link for them.
+
+Anyone with a shell on this machine can run these commands, so they're meant for a trusted team.
+
 ## Daemon Controls
 1. Start the daemon:
    - `ravel daemon start`
