@@ -303,27 +303,33 @@ def test_unchanged_files_are_not_parsed_again(folder, monkeypatch):
 
 # --- ravel recipes check -----------------------------------------------------------------------
 
+def _check(*args):
+    """Run `ravel recipes check`; output with rich's line wrapping undone."""
+    result = CliRunner().invoke(cli_main, ["recipes", "check", *args])
+    return result.exit_code, " ".join(result.output.split())
+
+
 def test_check_with_no_recipes():
-    result = CliRunner().invoke(cli_main, ["recipes", "check"])
-    assert result.exit_code == 0
-    assert "No recipes yet" in result.output
+    code, output = _check()
+    assert code == 0
+    assert "No recipes yet" in output
 
 
 def test_check_lists_recipes_and_problems(folder):
     (folder / "features.yaml").write_text(FULL)
     (folder / "broken.yaml").write_text("name: X\ncommand: echo\nfields:\n  f: {type: choice, choices: [a]}\n")
-    result = CliRunner().invoke(cli_main, ["recipes", "check"])
-    assert result.exit_code == 1
-    assert "✓ features Feature pipeline (4 fields)" in result.output
-    assert '✗ broken.yaml: The field "f" isn\'t used in the command' in result.output
-    assert "1 recipe file skipped" in result.output
+    code, output = _check()
+    assert code == 1
+    assert "✓ features Feature pipeline (4 fields)" in output
+    assert '✗ broken.yaml: The field "f" isn\'t used in the command' in output
+    assert "1 recipe file skipped" in output
 
 
 def test_check_all_good(folder):
     (folder / "features.yaml").write_text(FULL)
-    result = CliRunner().invoke(cli_main, ["recipes", "check"])
-    assert result.exit_code == 0
-    assert "are fine" in result.output
+    code, output = _check()
+    assert code == 0
+    assert "are fine" in output
 
 
 def test_check_one_file_before_installing_it(tmp_path):
@@ -331,16 +337,15 @@ def test_check_one_file_before_installing_it(tmp_path):
     good.write_text(FULL)
     bad = tmp_path / "bad.yaml"
     bad.write_text("name: X\ncommand: echo {y}\n")
-    assert CliRunner().invoke(cli_main, ["recipes", "check", str(good)]).exit_code == 0
-    result = CliRunner().invoke(cli_main, ["recipes", "check", str(bad)])
-    assert result.exit_code == 1
-    assert 'no field called "y"' in result.output
+    assert _check(str(good))[0] == 0
+    code, output = _check(str(bad))
+    assert code == 1
+    assert 'no field called "y"' in output
 
 
 def test_check_output_keeps_square_brackets(folder):
     (folder / "r.yaml").write_text("name: X\ncommand: echo {f}\nfields:\n  f: {type: folder}\n")
-    output = CliRunner().invoke(cli_main, ["recipes", "check"]).output
-    assert "[/data, ~/results]" in output.replace("\n", " ")
+    assert "[/data, ~/results]" in _check()[1]
 
 
 # --- The web UI ---------------------------------------------------------------------------------
