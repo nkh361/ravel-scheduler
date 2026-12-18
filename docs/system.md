@@ -71,6 +71,13 @@ Table: `login_failures`
 
 The code is in `ravel/accounts.py`; the link page is `/account/<token>` in `ravel_web/app.py`; sign-in, sign-out and the checks every request goes through are in `ravel_web/auth.py`.
 
+Permissions (`ravel/permissions.py`):
+1. Anyone signed in can start a job from a recipe; power users and admins can also start a typed command.
+2. A job's owner can stop, cancel, undo a cancel, rerun or remove it. Admins can do that to any job, and only admins can restore a removed job. Jobs owned by `cli` or `earlier jobs` have no account behind them, so only admins can act on them.
+3. `start_problem` and `job_action_problem` return `None` or the refusal in plain words ("Only maya or an admin can stop this job."); `check_start` and `check_job_action` raise `PermissionDenied` with it. They fail closed on a missing actor or an unknown role.
+4. The web endpoints check on the server before doing anything, and answer `403` with `{"error": <reason>}`: `POST /api/jobs` (a body with `command` counts as a typed command, anything else as a recipe) and `POST /api/jobs/<id>/<action>` for `stop`, `cancel`, `undo-cancel`, `rerun`, `remove` and `restore`. What they do after the check is to be implemented in B1 (#31) and B2 (#32); until then they answer `501`.
+5. On a single-user install (localhost, no accounts) the web UI acts for the OS user with admin rights. The command line is never checked: a shell on the machine can already stop or kill anything.
+
 Web UI sign-in:
 1. Required when any account exists, or when `ravel web` listens on an address other than `127.0.0.1`, `localhost` or `::1` (it then fails closed even with no accounts). Pages redirect to `/login?next=<path>`; `/api/*` requests get `401` with `{"error": ..., "sign_in": "/login"}`. `next` only accepts paths on this site.
 2. Cookie `ravel_session`: `HttpOnly`, `SameSite=Lax`, `Secure` when served over HTTPS, 14-day `Max-Age`. A fresh session is made on every sign-in.

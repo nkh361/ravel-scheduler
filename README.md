@@ -41,6 +41,8 @@ The web UI is open to anyone on this computer while it listens only on `127.0.0.
 
 Anyone with a shell on this machine can run these commands, so they're meant for a trusted team.
 
+Members and power users can only stop, cancel or rerun their own jobs; admins can manage anyone's. The web UI checks this on the server and says who can do it when it refuses. The command line isn't limited this way, since anyone with a shell on the machine can already stop anything it runs.
+
 Every job shows who started it: `ravel logs`, `ravel queue`, the dashboard and the web UI all list its owner. Jobs you start from the command line belong to the ravel account with the same name as your login on this machine (`cli` if there isn't one), so it helps to invite teammates under their usual login names. Jobs from before owners were recorded show as `earlier jobs`.
 
 Signing in:
