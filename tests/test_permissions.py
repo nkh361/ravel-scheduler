@@ -157,24 +157,32 @@ def _post(client, path, body=None):
 ALLOWED = 501  # passed the permission check, reached the "to be implemented" placeholder
 
 
+@pytest.fixture
+def hello_recipe(_state):
+    (_state / "recipes").mkdir()
+    (_state / "recipes" / "hello.yaml").write_text("name: Hello\ncommand: echo hello\n")
+
+
 @pytest.mark.parametrize(
     "username, body, status",
     [
-        ("root", {"command": "python train.py"}, ALLOWED),
-        ("priya", {"command": "python train.py"}, ALLOWED),
-        ("maya", {"command": "python train.py"}, 403),
-        ("root", {"recipe": "train", "fields": {}}, ALLOWED),
-        ("priya", {"recipe": "train", "fields": {}}, ALLOWED),
-        ("maya", {"recipe": "train", "fields": {}}, ALLOWED),
+        ("root", {"command": "echo hi"}, 201),
+        ("priya", {"command": "echo hi"}, 201),
+        ("maya", {"command": "echo hi"}, 403),
+        ("root", {"recipe": "hello"}, 201),
+        ("priya", {"recipe": "hello"}, 201),
+        ("maya", {"recipe": "hello"}, 201),
     ],
 )
-def test_start_endpoint_by_role(team, username, body, status):
+def test_start_endpoint_by_role(team, hello_recipe, username, body, status):
+    before = len(store.list_jobs())
     response = _post(_client(username), "/api/jobs", body)
     assert response.status_code == status
     if status == 403:
         assert response.get_json()["error"] == permissions.COMMAND_REFUSED_MESSAGE
+        assert len(store.list_jobs()) == before  # nothing queued
     else:
-        assert response.get_json()["to_be_implemented"] is True
+        assert response.get_json()["job"]["owner"] == username
 
 
 @pytest.mark.parametrize("action", OWNER_ACTIONS)
@@ -241,7 +249,7 @@ def test_unknown_job_action_and_bad_body(team):
 def test_single_user_install_can_do_everything():
     job = store.add_job(["echo", "x"], owner="someone-else")
     client = _client()
-    assert _post(client, "/api/jobs", {"command": "echo hi"}).status_code == ALLOWED
+    assert _post(client, "/api/jobs", {"command": "echo hi"}).status_code == 201
     for action in JOB_ACTIONS:
         assert _post(client, f"/api/jobs/{job}/{action}").status_code == ALLOWED
 

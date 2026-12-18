@@ -46,6 +46,7 @@ Key fields:
 13. `retry_count` (int, default 0): How many auto-retries have been attempted so far.
 14. `pid`, `pid_created` (nullable): The job wrapper's PID and its process start time, set while the job runs. The start time is used to tell whether the PID still belongs to the job.
 15. `owner` (string): Who started the job. A job from the web UI belongs to the signed-in account. A job from the CLI belongs to the ravel account with the same name as the OS user (ignoring case), or to `cli` if there is none; `cli` can't be used as a username. `ravel retry` gives the new job to whoever ran it; an automatic retry keeps the failed job's owner. Jobs created before schema 8 are labelled `earlier jobs`.
+16. `recipe`, `recipe_values` (json) (nullable): The recipe a job was started from and its checked values, so it can be rerun from a pre-filled form. Retries, automatic or by `ravel retry`, keep them.
 
 Table: `job_deps`
 1. `job_id` (string): The dependent job.
@@ -75,7 +76,7 @@ Permissions (`ravel/permissions.py`):
 1. Anyone signed in can start a job from a recipe; power users and admins can also start a typed command.
 2. A job's owner can stop, cancel, undo a cancel, rerun or remove it. Admins can do that to any job, and only admins can restore a removed job. Jobs owned by `cli` or `earlier jobs` have no account behind them, so only admins can act on them.
 3. `start_problem` and `job_action_problem` return `None` or the refusal in plain words ("Only maya or an admin can stop this job."); `check_start` and `check_job_action` raise `PermissionDenied` with it. They fail closed on a missing actor or an unknown role.
-4. The web endpoints check on the server before doing anything, and answer `403` with `{"error": <reason>}`: `POST /api/jobs` (a body with `command` counts as a typed command, anything else as a recipe) and `POST /api/jobs/<id>/<action>` for `stop`, `cancel`, `undo-cancel`, `rerun`, `remove` and `restore`. What they do after the check is to be implemented in B1 (#31) and B2 (#32); until then they answer `501`.
+4. The web endpoints check on the server before doing anything, and answer `403` with `{"error": <reason>}`: `POST /api/jobs` (a body with `command` counts as a typed command, anything else as a recipe) and `POST /api/jobs/<id>/<action>` for `stop`, `cancel`, `undo-cancel`, `rerun`, `remove` and `restore`. `POST /api/jobs` then starts the job (see Submitting jobs). What the job actions do is to be implemented in B2 (#32); until then they answer `501`.
 5. On a single-user install (localhost, no accounts) the web UI acts for the OS user with admin rights. The command line is never checked: a shell on the machine can already stop or kill anything.
 
 Web UI sign-in:
@@ -93,6 +94,12 @@ Web UI sign-in:
 5. `fill_recipe(recipe, values)` is the only way form values reach a command. It returns a `FilledRecipe` (`command`, checked `values`, `cwd`, `gpus`, `timeout`) or raises `RecipeValuesError`, whose `errors` lists every problem at once as `{"field", "message"}`. Each argument is rebuilt from the template's own parse, pasting values in (never `str.format`), so a value can't add, split or remove arguments, and braces in a value stay literal. The daemon and `ravel.runner` start jobs from the argument list with no shell.
 6. Value checks: blank or missing takes the default, otherwise the field is needed; numbers are parsed with a strict pattern (no `nan`, `inf`, hex, `_` or commas) then checked against `whole`, `min` and `max`; choices match by text, so `"64"` and `64` both work; text refuses control and line-separator characters and a leading `-`; folders are expanded (`~`), must be absolute, and are compared after `os.path.realpath` on both the value and each `within` folder, so `..` and symlinks can't lead outside. The resolved path is what the job receives. A folder default goes through the same check every time, since a symlink may have changed since the file was read.
 7. `ravel recipes try <id> name=value ...` prints the filled command without queueing it.
+
+## Submitting jobs
+`ravel/jobspec.py` holds the checks every way of starting a job shares: `ravel run`, `ravel submit`, `ravel validate` (SET lines and `name=value` metadata) and the web API. A bad value is refused everywhere with the same words; `ravel submit` checks the whole file first and queues nothing if any line is wrong.
+1. `check_gpus`, `check_priority`, `check_timeout` (seconds, or text like `30m` and `1h 30m`), `check_retries`, `check_memory_tag` and `check_working_dir` each return the cleaned value or raise `ValueError` with the reason. `check_job_options(**values)` checks several and raises `JobSpecError`, whose `errors` are `{"field", "message"}` pairs.
+2. `parse_command(text, cwd)` splits a typed command like `ravel run` does: no shell, and a `.py` path made absolute from `cwd`.
+3. `POST /api/jobs` takes either `{"recipe": <id>, "fields": {...}}` (filled by `recipes.fill_recipe`) or, for power users and admins, `{"command": "...", "gpus": 1, "time_limit": "30m", "working_dir": "~/project"}` (defaults: 1 GPU, no limit, the home folder). Other keys are refused. It answers `201` with `{"job", "message"}`, or `400` with `{"error": <summary>, "errors": [{"field", "message"}, ...]}` listing every problem; nothing is queued then. The job belongs to the signed-in actor, and the daemon is started if it isn't running.
 
 ## Live Log Files
 While a job is running, its stdout and stderr are written in real time to `~/.ravel/logs/<job_id>.log` (both streams are merged into one file). This powers `ravel tail --follow`.

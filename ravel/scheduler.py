@@ -21,6 +21,8 @@ def add_job(
     timeout: Optional[int] = None,
     max_retries: int = 0,
     owner: Optional[str] = None,
+    recipe: Optional[str] = None,
+    recipe_values: Optional[dict] = None,
 ) -> str:
     """Queue a job. The owner defaults to whoever is at the command line."""
     job_id = _add_job(
@@ -34,6 +36,8 @@ def add_job(
         timeout=timeout,
         max_retries=max_retries,
         owner=owner or accounts.cli_owner(),
+        recipe=recipe,
+        recipe_values=recipe_values,
     )
     if not DASHBOARD_MODE:
         console.print(

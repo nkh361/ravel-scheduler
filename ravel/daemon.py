@@ -261,6 +261,8 @@ def _finish_job(
                 max_retries=max_retries,
                 retry_count=retry_count + 1,
                 owner=job.get("owner") or CLI_OWNER,
+                recipe=job.get("recipe"),
+                recipe_values=job.get("recipe_values"),
             )
 
 
