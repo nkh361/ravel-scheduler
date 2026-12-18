@@ -141,6 +141,9 @@ A `folder` field works the same way, with `within` listing the folders its value
 - YAML reads `yes`, `no`, `on` and `off` as true/false: put them in quotes to use them as words.
 - `ravel recipes check` checks every recipe and says what's wrong with any that are skipped; `ravel recipes check draft.yaml` checks one file before you copy it in. Admins also see skipped files on the web dashboard.
 - Edits are picked up as soon as you save; there's no need to restart `ravel web`.
+- `ravel recipes try feature-pipeline rows=200 dim=32` shows the exact command a recipe would run with those values, one argument per line, without running it. Values you leave out take their defaults.
+
+What a form can't do: each value fills in its own argument and jobs never go through a shell, so typing `; rm -rf ~` or `$(...)` into a field is just text. Values are checked before anything is queued: numbers must be in range, choices one of the listed ones, text can't contain line breaks or start with a dash (so it can't pose as an option like `--delete`), and folders must be inside `within` after following `..` and symlinks.
 
 ## Daemon Controls
 1. Start the daemon:
