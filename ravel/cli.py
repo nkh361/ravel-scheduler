@@ -605,9 +605,162 @@ def dash():
 @click.option("--port", default=8000, type=int, help="Port to serve")
 def web(host: str, port: int):
     """Start the web UI"""
+    from . import accounts
+    from .store import set_meta
     from ravel_web.app import create_app
+
+    if host not in accounts.LOCAL_HOSTS and not accounts.has_admin():
+        if not _stdin_is_terminal():
+            console.print(
+                f"[red]ravel web won't listen on {host} until an admin account exists, "
+                "so nobody else can use it unprotected.[/]\n"
+                "Create one with: ravel user create-admin <username>"
+            )
+            raise SystemExit(1)
+        console.print(
+            f"[bold]First-time setup[/]\nOther people will be able to reach ravel at {host}. "
+            "Before that, create the admin account: the person who invites everyone else."
+        )
+        _prompt_create_admin()
+
+    # Remember the address, so `ravel user invite` can print links that work.
+    set_meta("web_url", accounts.web_url_for(host, port))
     app = create_app()
     app.run(host=host, port=port, threaded=True)
+
+
+def _stdin_is_terminal() -> bool:
+    """Whether we can ask questions (passwords need a real terminal)."""
+    return sys.stdin.isatty()
+
+
+def _prompt_create_admin(username: Optional[str] = None) -> None:
+    """Ask for an admin's username and password until they're valid, then create it."""
+    import getpass
+
+    from . import accounts
+
+    while True:
+        name = username or click.prompt("Admin username", default=getpass.getuser())
+        try:
+            name = accounts.check_username(name)
+            if accounts.get_user(name):
+                raise accounts.AccountError(
+                    f"There's already an account called {name}. Choose another username."
+                )
+            break
+        except accounts.AccountError as exc:
+            console.print(f"[yellow]{exc}[/]")
+            if username:
+                raise SystemExit(1)
+
+    console.print(f"Choose a password (at least {accounts.MIN_PASSWORD_LENGTH} characters; it won't show as you type).")
+    while True:
+        password = click.prompt("Password", hide_input=True)
+        confirm = click.prompt("Type it again", hide_input=True)
+        try:
+            accounts.create_admin(name, password, confirm)
+            break
+        except accounts.AccountError as exc:
+            console.print(f"[yellow]{exc}[/]")
+    console.print(f"[green]Admin account {name} created.[/] Invite people with: ravel user invite <username>")
+
+
+@main.group()
+def user():
+    """Manage who can use the web UI"""
+    pass
+
+
+@user.command("invite")
+@click.argument("username")
+@click.option(
+    "--role",
+    type=click.Choice(["member", "power-user", "admin"], case_sensitive=False),
+    default="member",
+    show_default=True,
+    help="member: recipes only · power-user: may also type commands · admin: manages people and jobs",
+)
+@click.option("--url", "base_url", default=None, help="Web address teammates use, e.g. http://gpu-box:8000")
+def user_invite(username: str, role: str, base_url: Optional[str]):
+    """Create an account and print a one-time link to set its password"""
+    import getpass
+
+    from . import accounts
+
+    try:
+        token = accounts.invite_user(username, role, invited_by=getpass.getuser())
+    except accounts.AccountError as exc:
+        console.print(f"[red]{exc}[/]")
+        raise SystemExit(1)
+    created = accounts.get_user(username)
+    _print_link(
+        f"Invite for {created['username']} ({created['role_label']})",
+        accounts.link_url(token, accounts.resolve_web_url(base_url)),
+        base_url,
+    )
+
+
+@user.command("reset-password")
+@click.argument("username")
+@click.option("--url", "base_url", default=None, help="Web address teammates use, e.g. http://gpu-box:8000")
+def user_reset_password(username: str, base_url: Optional[str]):
+    """Turn off a password now and print a one-time link to choose a new one"""
+    from . import accounts
+
+    try:
+        token = accounts.reset_password(username)
+    except accounts.AccountError as exc:
+        console.print(f"[red]{exc}[/]")
+        raise SystemExit(1)
+    target = accounts.get_user(username)
+    console.print(f"{target['username']}'s old password no longer works.")
+    _print_link(
+        f"Password reset for {target['username']}",
+        accounts.link_url(token, accounts.resolve_web_url(base_url)),
+        base_url,
+    )
+
+
+@user.command("list")
+def user_list():
+    """Show everyone's account, role and status"""
+    from . import accounts
+
+    users = accounts.list_users()
+    if not users:
+        console.print("[yellow]No accounts yet.[/] Invite someone with: ravel user invite <username>")
+        return
+    width = max(len(u["username"]) for u in users)
+    for u in users:
+        console.print(
+            f"{u['username']:<{width}}  {u['role_label']:<10}  {accounts.describe_status(u)}",
+            markup=False,
+        )
+
+
+@user.command("create-admin")
+@click.argument("username", required=False)
+def user_create_admin(username: Optional[str]):
+    """Create an admin account, asking for its password"""
+    if not _stdin_is_terminal():
+        console.print("[red]create-admin asks for a password, so run it in a terminal.[/]")
+        raise SystemExit(1)
+    _prompt_create_admin(username)
+
+
+def _print_link(what: str, url: str, base_url: Optional[str]) -> None:
+    from . import accounts
+
+    console.print(f"[green]{what}[/], valid for 7 days and usable once:")
+    print(f"  {url}")
+    if not base_url and accounts.is_local_url(url):
+        console.print(
+            "[dim]This link only opens on this computer. For teammates, start the web UI "
+            "with `ravel web --host 0.0.0.0` first, or pass --url with the address they use.[/]"
+        )
+    else:
+        console.print("[dim]Send it to them privately: anyone with the link can use it.[/]")
 
 @main.command()
 @click.option("--limit", "-l", default=10, help="Number of recent jobs to show")

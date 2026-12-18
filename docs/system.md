@@ -50,6 +50,19 @@ Table: `job_deps`
 1. `job_id` (string): The dependent job.
 2. `depends_on` (string): A prerequisite job ID.
 
+Table: `users`
+1. `username` (string, unique ignoring case): letters, digits, `.`, `_` and `-`, up to 32 characters.
+2. `role`: `admin`, `power_user` or `member`.
+3. `password_hash`: scrypt (`scrypt$N$r$p$salt$hash`, from Python's `hashlib`); `NULL` until the person chooses a password, and again right after `ravel user reset-password`.
+4. `created_at`, `invited_by` (the OS user who ran the invite), `password_set_at`.
+
+Table: `user_links` (one-time invite and password-reset links)
+1. `token_hash`: SHA-256 of the link's secret; the secret itself is never stored.
+2. `user_id`, `purpose` (`invite` or `reset`), `created_at`, `expires_at` (7 days later), `used_at`.
+3. Issuing a new link for a person marks their older unused links used. Accepting a link runs in one `BEGIN IMMEDIATE` transaction, so it can't be used twice.
+
+The code is in `ravel/accounts.py`; the link page is `/account/<token>` in `ravel_web/app.py`.
+
 ## Live Log Files
 While a job is running, its stdout and stderr are written in real time to `~/.ravel/logs/<job_id>.log` (both streams are merged into one file). This powers `ravel tail --follow`.
 

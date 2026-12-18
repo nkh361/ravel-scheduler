@@ -68,6 +68,11 @@ def read_log_tail(log_path: str, max_bytes: int = OUTPUT_TAIL_BYTES) -> str:
     return truncation_note(start, log_path) + data.decode("utf-8", errors="replace")
 
 
+def connect() -> sqlite3.Connection:
+    """An initialised connection, for other ravel modules (e.g. accounts)."""
+    return _connect()
+
+
 def _connect() -> sqlite3.Connection:
     _ensure_state_dir()
     conn = sqlite3.connect(db_path(), timeout=30)
@@ -141,7 +146,29 @@ def _init_db(conn: sqlite3.Connection) -> None:
     )
     if version < 5:
         _trim_stored_output(conn)
-    _set_schema_version(conn, 5)
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            role TEXT NOT NULL,
+            password_hash TEXT,
+            created_at TEXT NOT NULL,
+            invited_by TEXT,
+            password_set_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS user_links (
+            token_hash TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            purpose TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            used_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_user_links_user ON user_links(user_id);
+        """
+    )
+    _set_schema_version(conn, 6)
 
 
 def _trim_stored_output(conn: sqlite3.Connection) -> None:
@@ -179,6 +206,23 @@ def _get_schema_version(conn: sqlite3.Connection) -> int:
         return int(row[0])
     except (TypeError, ValueError):
         return 0
+
+
+def get_meta(key: str) -> Optional[str]:
+    with _connect() as conn:
+        row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    return row[0] if row else None
+
+
+def set_meta(key: str, value: str) -> None:
+    with _connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO meta (key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (key, value),
+        )
 
 
 def _set_schema_version(conn: sqlite3.Connection, version: int) -> None:

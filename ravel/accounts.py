@@ -1,0 +1,372 @@
+"""Ravel's own user accounts: roles, passwords and one-time links.
+
+People join through an invite link that an admin prints with
+``ravel user invite``; the link lets them choose a password once. An admin
+resets a forgotten password the same way (``ravel user reset-password``):
+no email is needed.
+
+Every message in AccountError is written for the person who will read it
+(often not technical): it says what's wrong and what to do.
+"""
+import base64
+import hashlib
+import hmac
+import re
+import secrets
+import socket
+from datetime import datetime, timedelta, timezone
+from typing import Dict, List, Optional
+
+from . import store
+
+ADMIN = "admin"
+POWER_USER = "power_user"
+MEMBER = "member"
+ROLES = (ADMIN, POWER_USER, MEMBER)
+ROLE_LABELS = {ADMIN: "Admin", POWER_USER: "Power user", MEMBER: "Member"}
+ROLE_DESCRIPTIONS = {
+    ADMIN: "can invite people, set limits and manage everyone's jobs",
+    POWER_USER: "can start recipes or type their own commands, and manage their own jobs",
+    MEMBER: "can start jobs from recipes and manage their own jobs",
+}
+
+INVITE = "invite"
+RESET = "reset"
+LINK_LIFETIME = timedelta(days=7)
+
+MIN_PASSWORD_LENGTH = 10
+MAX_PASSWORD_LENGTH = 1024
+USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
+
+# scrypt cost: about 50 ms and 16 MiB per hash, the standard interactive setting.
+SCRYPT_N, SCRYPT_R, SCRYPT_P = 2**14, 8, 1
+
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+DEFAULT_WEB_URL = "http://127.0.0.1:8000"
+
+
+class AccountError(ValueError):
+    """A problem a person can fix; the message says how."""
+
+
+# --- Roles -------------------------------------------------------------------
+
+def parse_role(value: str) -> str:
+    role = value.strip().lower().replace("-", "_").replace(" ", "_")
+    if role not in ROLES:
+        raise AccountError(
+            f"\"{value}\" isn't a role. Choose admin, power-user or member."
+        )
+    return role
+
+
+# --- Passwords ---------------------------------------------------------------
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(
+        password.encode("utf-8"), salt=salt, n=SCRYPT_N, r=SCRYPT_R, p=SCRYPT_P
+    )
+    return "$".join(
+        [
+            "scrypt",
+            str(SCRYPT_N),
+            str(SCRYPT_R),
+            str(SCRYPT_P),
+            base64.b64encode(salt).decode(),
+            base64.b64encode(digest).decode(),
+        ]
+    )
+
+
+def verify_password(password: str, stored: Optional[str]) -> bool:
+    if not stored:
+        return False
+    try:
+        scheme, n, r, p, salt_b64, digest_b64 = stored.split("$")
+        if scheme != "scrypt":
+            return False
+        expected = base64.b64decode(digest_b64)
+        actual = hashlib.scrypt(
+            password.encode("utf-8"),
+            salt=base64.b64decode(salt_b64),
+            n=int(n),
+            r=int(r),
+            p=int(p),
+            dklen=len(expected),
+        )
+    except (ValueError, TypeError):
+        return False
+    return hmac.compare_digest(actual, expected)
+
+
+def check_password(password: str, username: str, confirm: Optional[str] = None) -> None:
+    if len(password) < MIN_PASSWORD_LENGTH:
+        raise AccountError(
+            f"Your password needs at least {MIN_PASSWORD_LENGTH} characters. "
+            "A short sentence you'll remember works well."
+        )
+    if len(password) > MAX_PASSWORD_LENGTH:
+        raise AccountError("That password is too long. Please use fewer than 1,000 characters.")
+    if password.strip().lower() == username.lower():
+        raise AccountError("Your password can't be the same as your username.")
+    if confirm is not None and password != confirm:
+        raise AccountError("The two passwords don't match. Please type the same password twice.")
+
+
+# --- Users -------------------------------------------------------------------
+
+def check_username(username: str) -> str:
+    name = username.strip()
+    if not name:
+        raise AccountError("Please enter a username.")
+    if not USERNAME_PATTERN.match(name):
+        raise AccountError(
+            f"\"{name}\" can't be used as a username. Use up to 32 letters, digits, "
+            "dots, dashes or underscores, starting with a letter or digit (for example maya.lee)."
+        )
+    return name
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _iso(moment: datetime) -> str:
+    return moment.isoformat(timespec="seconds")
+
+
+def _row_to_user(row) -> Dict:
+    user = dict(row)
+    user["has_password"] = bool(user.pop("password_hash", None))
+    user["role_label"] = ROLE_LABELS.get(user["role"], user["role"])
+    return user
+
+
+def get_user(username: str) -> Optional[Dict]:
+    with store.connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM users WHERE username = ? COLLATE NOCASE", (username.strip(),)
+        ).fetchone()
+    return _row_to_user(row) if row else None
+
+
+def list_users() -> List[Dict]:
+    """Every user, with the state of their newest unused link, if any."""
+    with store.connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT u.*,
+                   (SELECT l.purpose FROM user_links l
+                     WHERE l.user_id = u.id AND l.used_at IS NULL
+                     ORDER BY l.created_at DESC LIMIT 1) AS link_purpose,
+                   (SELECT l.expires_at FROM user_links l
+                     WHERE l.user_id = u.id AND l.used_at IS NULL
+                     ORDER BY l.created_at DESC LIMIT 1) AS link_expires_at
+            FROM users u
+            ORDER BY u.username COLLATE NOCASE
+            """
+        ).fetchall()
+    return [_row_to_user(row) for row in rows]
+
+
+def describe_status(user: Dict, now: Optional[datetime] = None) -> str:
+    """A user's account state in plain words, for `ravel user list`."""
+    now = now or _now()
+    expires = user.get("link_expires_at")
+    if expires:
+        remaining = datetime.fromisoformat(expires) - now
+        if remaining <= timedelta(0):
+            waiting = "Invite" if user.get("link_purpose") == INVITE else "Password reset"
+            return f"{waiting} link expired"
+        days = -(-remaining // timedelta(days=1))  # round up: 6 days 23 h -> 7 days
+        when = "within a day" if days <= 1 else f"in {days} days"
+        if user.get("link_purpose") == RESET:
+            return f"Password reset pending (link expires {when})"
+        return f"Invite pending (link expires {when})"
+    if user["has_password"]:
+        return "Active"
+    return "No password yet"
+
+
+def has_admin() -> bool:
+    """True if an admin account exists that can sign in (has a password)."""
+    with store.connect() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM users WHERE role = ? AND password_hash IS NOT NULL LIMIT 1",
+            (ADMIN,),
+        ).fetchone()
+    return row is not None
+
+
+def create_admin(username: str, password: str, confirm: Optional[str] = None) -> Dict:
+    """Create an admin with a password straight away (first-run setup)."""
+    name = check_username(username)
+    check_password(password, name, confirm)
+    if get_user(name):
+        raise AccountError(f"There's already an account called {name}. Choose another username.")
+    now = _iso(_now())
+    with store.connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO users (username, role, password_hash, created_at, password_set_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (name, ADMIN, hash_password(password), now, now),
+        )
+    return get_user(name)
+
+
+def invite_user(username: str, role: str = MEMBER, invited_by: Optional[str] = None) -> str:
+    """Create an account without a password and return its one-time invite token.
+
+    Inviting someone who was invited before but never chose a password gives
+    them a fresh link (and updates their role); their older links stop working.
+    """
+    name = check_username(username)
+    role = parse_role(role)
+    existing = get_user(name)
+    if existing and existing["has_password"]:
+        raise AccountError(
+            f"{existing['username']} already has an account. To give them a new password, "
+            f"run: ravel user reset-password {existing['username']}"
+        )
+    with store.connect() as conn:
+        if existing:
+            conn.execute("UPDATE users SET role = ? WHERE id = ?", (role, existing["id"]))
+            user_id = existing["id"]
+        else:
+            cursor = conn.execute(
+                "INSERT INTO users (username, role, created_at, invited_by) VALUES (?, ?, ?, ?)",
+                (name, role, _iso(_now()), invited_by),
+            )
+            user_id = cursor.lastrowid
+        return _issue_link(conn, user_id, INVITE)
+
+
+def reset_password(username: str) -> str:
+    """Turn off a user's password at once and return a one-time link to choose a new one."""
+    user = get_user(username)
+    if not user:
+        raise AccountError(f"There's no account called {username.strip()}. See everyone with: ravel user list")
+    with store.connect() as conn:
+        conn.execute("UPDATE users SET password_hash = NULL WHERE id = ?", (user["id"],))
+        purpose = RESET if user["has_password"] or user.get("password_set_at") else INVITE
+        return _issue_link(conn, user["id"], purpose)
+
+
+# --- One-time links ----------------------------------------------------------
+
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _issue_link(conn, user_id: int, purpose: str) -> str:
+    """Create a link for ``user_id``, retiring any unused older ones."""
+    now = _now()
+    conn.execute(
+        "UPDATE user_links SET used_at = ? WHERE user_id = ? AND used_at IS NULL",
+        (_iso(now), user_id),
+    )
+    token = secrets.token_urlsafe(32)
+    conn.execute(
+        """
+        INSERT INTO user_links (token_hash, user_id, purpose, created_at, expires_at)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (_hash_token(token), user_id, purpose, _iso(now), _iso(now + LINK_LIFETIME)),
+    )
+    return token
+
+
+EXPIRED_LINK_MESSAGE = (
+    "This link has expired. Links work for 7 days. Ask your admin to send you a new one."
+)
+USED_LINK_MESSAGE = (
+    "This link has already been used, or a newer one was sent. If you've already chosen "
+    "a password, you're all set. Otherwise, ask your admin for a new link."
+)
+UNKNOWN_LINK_MESSAGE = (
+    "This link doesn't work. Check that you copied all of it, or ask your admin for a new one."
+)
+
+
+def lookup_link(token: str) -> Dict:
+    """The user and purpose behind a link; AccountError if it can't be used."""
+    with store.connect() as conn:
+        row = conn.execute(
+            """
+            SELECT l.purpose, l.expires_at, l.used_at, u.*
+            FROM user_links l JOIN users u ON u.id = l.user_id
+            WHERE l.token_hash = ?
+            """,
+            (_hash_token(token),),
+        ).fetchone()
+    return _usable_link(row)
+
+
+def _usable_link(row) -> Dict:
+    if row is None:
+        raise AccountError(UNKNOWN_LINK_MESSAGE)
+    if row["used_at"]:
+        raise AccountError(USED_LINK_MESSAGE)
+    if datetime.fromisoformat(row["expires_at"]) <= _now():
+        raise AccountError(EXPIRED_LINK_MESSAGE)
+    link = _row_to_user(row)
+    for key in ("expires_at", "used_at"):
+        link.pop(key, None)
+    return link
+
+
+def accept_link(token: str, password: str, confirm: str) -> Dict:
+    """Set the password a link was issued for; the link then stops working."""
+    with store.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")  # so a link can't be used twice at once
+        row = conn.execute(
+            """
+            SELECT l.purpose, l.expires_at, l.used_at, u.*
+            FROM user_links l JOIN users u ON u.id = l.user_id
+            WHERE l.token_hash = ?
+            """,
+            (_hash_token(token),),
+        ).fetchone()
+        link = _usable_link(row)
+        check_password(password, link["username"], confirm)
+        now = _iso(_now())
+        conn.execute(
+            "UPDATE users SET password_hash = ?, password_set_at = ? WHERE id = ?",
+            (hash_password(password), now, link["id"]),
+        )
+        conn.execute(
+            "UPDATE user_links SET used_at = ? WHERE token_hash = ?", (now, _hash_token(token))
+        )
+    return get_user(link["username"])
+
+
+# --- Links people can open -----------------------------------------------------
+
+def web_url_for(host: str, port: int) -> str:
+    """The address teammates should use for a ``ravel web`` listening on host:port."""
+    if host in ("0.0.0.0", "::", ""):
+        host = socket.getfqdn() or socket.gethostname()
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    return f"http://{host}:{port}"
+
+
+def resolve_web_url(explicit: Optional[str] = None) -> str:
+    """Where links should point: --url, then RAVEL_WEB_URL, then the last `ravel web`."""
+    import os
+
+    url = explicit or os.environ.get("RAVEL_WEB_URL") or store.get_meta("web_url") or DEFAULT_WEB_URL
+    return url.rstrip("/")
+
+
+def is_local_url(url: str) -> bool:
+    from urllib.parse import urlparse
+
+    return (urlparse(url).hostname or "") in LOCAL_HOSTS
+
+
+def link_url(token: str, base_url: str) -> str:
+    return f"{base_url.rstrip('/')}/account/{token}"
