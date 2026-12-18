@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="csrf-token" content="{{ csrf_token }}" />
     <title>Ravel Dashboard</title>
     <style>
       :root {
@@ -51,6 +52,9 @@
         padding: 16px;
         box-shadow: 0 10px 24px rgba(0,0,0,0.2);
       }
+      .header-right { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+      .account { display: flex; align-items: center; gap: 10px; margin: 0; }
+      .account strong { color: var(--text); }
       .counts {
         display: flex;
         gap: 12px;
@@ -133,7 +137,16 @@
         <div class="meta" id="meta"></div>
         <div class="filters" id="filters"></div>
       </div>
-      <div class="counts" id="counts"></div>
+      <div class="header-right">
+        {% if actor %}
+        <form class="account" method="post" action="{{ url_for('logout') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+          <span class="meta">Signed in as <strong>{{ actor.username }}</strong> ({{ actor.role_label }})</span>
+          <button type="submit" class="filter-btn">Sign out</button>
+        </form>
+        {% endif %}
+        <div class="counts" id="counts"></div>
+      </div>
     </header>
     <div class="grid">
       <div class="panel">
@@ -146,6 +159,15 @@
       </div>
     </div>
     <script>
+      async function getJson(url) {
+        const response = await fetch(url, { credentials: "same-origin" });
+        if (response.status === 401) {
+          // Signed out elsewhere, or the session ended: go back to sign-in.
+          window.location = "/login?next=" + encodeURIComponent(window.location.pathname);
+          throw new Error("signed out");
+        }
+        return response.json();
+      }
       const fmtPct = (v) => `${v.toFixed(1)}%`;
       const fmtBytes = (v) => {
         const units = ["B", "KB", "MB", "GB", "TB"];
@@ -243,13 +265,13 @@
       async function refreshJobs() {
         const status = filterState.status;
         const qs = status ? `status=${encodeURIComponent(status)}&limit=50` : "limit=50";
-        const jobs = await fetch(`/api/jobs?${qs}`).then(r => r.json());
+        const jobs = await getJson(`/api/jobs?${qs}`);
         renderJobs(jobs);
       }
 
       async function refresh() {
-        const summary = await fetch("/api/summary").then(r => r.json());
-        const resources = await fetch("/api/resources").then(r => r.json());
+        const summary = await getJson("/api/summary");
+        const resources = await getJson("/api/resources");
         renderCounts(summary);
         renderResources(resources);
         renderFilters();

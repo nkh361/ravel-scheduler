@@ -87,6 +87,12 @@ The web UI is open to anyone on this computer while it listens only on `127.0.0.
 
 Anyone with a shell on this machine can run these commands, so they're meant for a trusted team.
 
+Signing in:
+- Once any account exists, or whenever the web UI listens beyond `127.0.0.1`, every page asks you to sign in first and then brings you back to where you were going. You stay signed in for 14 days, or until you click **Sign out**.
+- After 5 wrong passwords in a row for a username, sign-in for that username pauses for a minute.
+- A password reset signs that account out everywhere.
+- If accounts exist but no one has chosen a password yet, the sign-in page says so; run `ravel user create-admin <username>` on the machine to get in.
+
 ## Daemon Controls
 1. Start the daemon:
    - `ravel daemon start`

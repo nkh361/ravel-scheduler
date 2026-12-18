@@ -625,7 +625,7 @@ def web(host: str, port: int):
 
     # Remember the address, so `ravel user invite` can print links that work.
     set_meta("web_url", accounts.web_url_for(host, port))
-    app = create_app()
+    app = create_app(require_sign_in=host not in accounts.LOCAL_HOSTS)
     app.run(host=host, port=port, threaded=True)
 
 

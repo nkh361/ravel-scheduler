@@ -61,7 +61,20 @@ Table: `user_links` (one-time invite and password-reset links)
 2. `user_id`, `purpose` (`invite` or `reset`), `created_at`, `expires_at` (7 days later), `used_at`.
 3. Issuing a new link for a person marks their older unused links used. Accepting a link runs in one `BEGIN IMMEDIATE` transaction, so it can't be used twice.
 
-The code is in `ravel/accounts.py`; the link page is `/account/<token>` in `ravel_web/app.py`.
+Table: `sessions` (web UI sign-ins)
+1. `token_hash`: SHA-256 of the session cookie's secret; the secret itself is never stored.
+2. `user_id`, `csrf_token`, `created_at`, `expires_at` (14 days later). Expired sessions are deleted when the next one is created; signing out, a password reset or an account losing its password ends them straight away.
+
+Table: `login_failures`
+1. `username` (unique ignoring case; also kept for usernames that don't exist, so the pause gives nothing away), `failures`, `paused_until`. Five failures in a row pause that username for a minute; a successful sign-in deletes the row.
+
+The code is in `ravel/accounts.py`; the link page is `/account/<token>` in `ravel_web/app.py`; sign-in, sign-out and the checks every request goes through are in `ravel_web/auth.py`.
+
+Web UI sign-in:
+1. Required when any account exists, or when `ravel web` listens on an address other than `127.0.0.1`, `localhost` or `::1` (it then fails closed even with no accounts). Pages redirect to `/login?next=<path>`; `/api/*` requests get `401` with `{"error": ..., "sign_in": "/login"}`. `next` only accepts paths on this site.
+2. Cookie `ravel_session`: `HttpOnly`, `SameSite=Lax`, `Secure` when served over HTTPS, 14-day `Max-Age`. A fresh session is made on every sign-in.
+3. Every request that changes something (anything but `GET`, `HEAD`, `OPTIONS`) needs the CSRF token, as the `csrf_token` form field or the `X-CSRF-Token` header (pages put it in `<meta name="csrf-token">`). Before sign-in the token is a double-submit cookie, `ravel_csrf`. Requests whose `Origin` doesn't match the host, or whose `Sec-Fetch-Site` is `cross-site`, are refused. The one-time account link page is exempt; its unguessable token does the same job.
+4. Wrong password and unknown username get the same message, and an unknown username still runs a scrypt check so the response takes as long.
 
 ## Live Log Files
 While a job is running, its stdout and stderr are written in real time to `~/.ravel/logs/<job_id>.log` (both streams are merged into one file). This powers `ravel tail --follow`.

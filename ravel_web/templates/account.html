@@ -1,93 +1,5 @@
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="referrer" content="no-referrer" />
-    <title>{{ page_title }} · Ravel</title>
-    <style>
-      :root {
-        --bg: #0f1115;
-        --panel: #151a22;
-        --text: #e6e6e6;
-        --muted: #a0a7b4;
-        --accent: #45c0a5;
-        --warn: #f5c84b;
-        --fail: #f26b6b;
-        --line: #232a3a;
-      }
-      * { box-sizing: border-box; }
-      body {
-        margin: 0;
-        font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-        font-size: 16px;
-        line-height: 1.5;
-        background: radial-gradient(80% 60% at 10% 10%, #1b2230 0%, #0f1115 60%);
-        color: var(--text);
-        min-height: 100vh;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 24px;
-      }
-      main {
-        width: 100%;
-        max-width: 440px;
-        background: var(--panel);
-        border: 1px solid var(--line);
-        border-radius: 14px;
-        padding: 28px;
-        box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25);
-      }
-      .brand { color: var(--muted); font-size: 14px; letter-spacing: 1px; margin: 0 0 16px; }
-      h1 { font-size: 22px; margin: 0 0 8px; }
-      p { margin: 0 0 16px; color: var(--muted); }
-      p strong { color: var(--text); font-weight: 600; }
-      label { display: block; font-weight: 600; margin: 16px 0 6px; }
-      input[type="password"], input[type="text"] {
-        width: 100%;
-        font: inherit;
-        color: var(--text);
-        background: #0f141c;
-        border: 1px solid #2a3346;
-        border-radius: 8px;
-        padding: 10px 12px;
-      }
-      input:focus-visible, button:focus-visible {
-        outline: 3px solid rgba(69, 192, 165, 0.5);
-        outline-offset: 2px;
-      }
-      .show { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--muted); font-weight: 400; }
-      .hints { list-style: none; padding: 0; margin: 14px 0 0; font-size: 14px; color: var(--muted); }
-      .hints li::before { content: "○ "; }
-      .hints li.ok { color: var(--accent); }
-      .hints li.ok::before { content: "✓ "; }
-      .error {
-        border: 1px solid var(--fail);
-        background: rgba(242, 107, 107, 0.08);
-        color: var(--text);
-        border-radius: 8px;
-        padding: 10px 12px;
-        margin: 0 0 16px;
-      }
-      button {
-        width: 100%;
-        margin-top: 22px;
-        font: inherit;
-        font-weight: 600;
-        color: #0f1115;
-        background: var(--accent);
-        border: 0;
-        border-radius: 8px;
-        padding: 12px;
-        cursor: pointer;
-      }
-      .done { color: var(--accent); font-size: 40px; line-height: 1; margin-bottom: 8px; }
-    </style>
-  </head>
-  <body>
-    <main>
-      <p class="brand">RAVEL</p>
+{% extends "base.html" %}
+{% block content %}
 
       {% if state == "form" %}
         {% if purpose == "reset" %}
@@ -139,12 +51,11 @@
         {% else %}
           <h1>You're all set, {{ username }}</h1>
         {% endif %}
-        <p>Your account is ready. You can close this page.</p>
+        <p>Your account is ready.</p>
+        <p><a href="{{ url_for('login', username=username) }}">Sign in to Ravel</a></p>
 
       {% else %}
         <h1>This link can't be used</h1>
         <p class="error" role="alert">{{ error }}</p>
       {% endif %}
-    </main>
-  </body>
-</html>
+{% endblock %}

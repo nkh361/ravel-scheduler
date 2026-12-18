@@ -251,6 +251,7 @@ def reset_password(username: str) -> str:
         raise AccountError(f"There's no account called {username.strip()}. See everyone with: ravel user list")
     with store.connect() as conn:
         conn.execute("UPDATE users SET password_hash = NULL WHERE id = ?", (user["id"],))
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (user["id"],))
         purpose = RESET if user["has_password"] or user.get("password_set_at") else INVITE
         return _issue_link(conn, user["id"], purpose)
 
@@ -341,6 +342,131 @@ def accept_link(token: str, password: str, confirm: str) -> Dict:
             "UPDATE user_links SET used_at = ? WHERE token_hash = ?", (now, _hash_token(token))
         )
     return get_user(link["username"])
+
+
+# --- Signing in ------------------------------------------------------------------
+
+SESSION_LIFETIME = timedelta(days=14)
+MAX_FAILURES = 5
+PAUSE = timedelta(minutes=1)
+
+SIGN_IN_FAILED_MESSAGE = (
+    "That username and password don't match. Check for typos, "
+    "or ask your admin for a password reset link."
+)
+SIGN_IN_PAUSED_MESSAGE = (
+    "Too many wrong passwords for this username, so sign-in is paused for a minute. "
+    "Please wait, then try again."
+)
+
+# Checked against when the username doesn't exist, so a wrong username takes
+# as long as a wrong password and timing doesn't reveal which accounts exist.
+_DUMMY_HASH = hash_password(secrets.token_urlsafe(16))
+
+
+def authenticate(username: str, password: str) -> Dict:
+    """Check a sign-in attempt; returns the user or raises AccountError.
+
+    After MAX_FAILURES wrong passwords in a row for a username, sign-in for
+    that username pauses for PAUSE, even with the right password. Failures
+    are counted for any username typed, so a pause doesn't reveal whether an
+    account exists, and neither does the message for a wrong password.
+    """
+    name = username.strip()
+    now = _now()
+    with store.connect() as conn:
+        row = conn.execute(
+            "SELECT failures, paused_until FROM login_failures WHERE username = ?", (name,)
+        ).fetchone()
+    if row and row["paused_until"] and datetime.fromisoformat(row["paused_until"]) > now:
+        raise AccountError(SIGN_IN_PAUSED_MESSAGE)
+
+    with store.connect() as conn:
+        user_row = conn.execute(
+            "SELECT * FROM users WHERE username = ? COLLATE NOCASE", (name,)
+        ).fetchone()
+    stored = user_row["password_hash"] if user_row else None
+    ok = verify_password(password, stored or _DUMMY_HASH) and stored is not None
+
+    with store.connect() as conn:
+        if ok:
+            conn.execute("DELETE FROM login_failures WHERE username = ?", (name,))
+            return _row_to_user(user_row)
+        failures = (row["failures"] if row else 0) + 1
+        paused_until = _iso(now + PAUSE) if failures >= MAX_FAILURES else None
+        conn.execute(
+            """
+            INSERT INTO login_failures (username, failures, paused_until) VALUES (?, ?, ?)
+            ON CONFLICT(username) DO UPDATE SET failures = excluded.failures,
+                                                paused_until = excluded.paused_until
+            """,
+            (name, 0 if paused_until else failures, paused_until),
+        )
+    raise AccountError(SIGN_IN_PAUSED_MESSAGE if paused_until else SIGN_IN_FAILED_MESSAGE)
+
+
+def create_session(user_id: int) -> Dict[str, str]:
+    """Start a session; returns its secret ``token`` (for the cookie) and ``csrf_token``."""
+    token = secrets.token_urlsafe(32)
+    csrf_token = secrets.token_urlsafe(32)
+    now = _now()
+    with store.connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO sessions (token_hash, user_id, csrf_token, created_at, expires_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (_hash_token(token), user_id, csrf_token, _iso(now), _iso(now + SESSION_LIFETIME)),
+        )
+        # Tidy up: expired sessions are never valid again.
+        conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (_iso(now),))
+    return {"token": token, "csrf_token": csrf_token}
+
+
+def get_session(token: Optional[str]) -> Optional[Dict]:
+    """The signed-in user for a session cookie, with its ``csrf_token``; None if not valid."""
+    if not token:
+        return None
+    with store.connect() as conn:
+        row = conn.execute(
+            """
+            SELECT s.csrf_token, s.expires_at AS session_expires_at, u.*
+            FROM sessions s JOIN users u ON u.id = s.user_id
+            WHERE s.token_hash = ?
+            """,
+            (_hash_token(token),),
+        ).fetchone()
+    if row is None:
+        return None
+    if datetime.fromisoformat(row["session_expires_at"]) <= _now() or not row["password_hash"]:
+        end_session(token)
+        return None
+    return _row_to_user(row)
+
+
+def end_session(token: Optional[str]) -> None:
+    if not token:
+        return
+    with store.connect() as conn:
+        conn.execute("DELETE FROM sessions WHERE token_hash = ?", (_hash_token(token),))
+
+
+def end_all_sessions(user_id: int) -> None:
+    with store.connect() as conn:
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+
+
+def accounts_exist() -> bool:
+    with store.connect() as conn:
+        return conn.execute("SELECT 1 FROM users LIMIT 1").fetchone() is not None
+
+
+def anyone_can_sign_in() -> bool:
+    with store.connect() as conn:
+        return (
+            conn.execute("SELECT 1 FROM users WHERE password_hash IS NOT NULL LIMIT 1").fetchone()
+            is not None
+        )
 
 
 # --- Links people can open -----------------------------------------------------
