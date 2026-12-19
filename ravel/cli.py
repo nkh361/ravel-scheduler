@@ -603,32 +603,90 @@ def dash():
 
 
 @main.command()
-@click.option("--host", default="127.0.0.1", help="Host interface")
+@click.option("--host", default="127.0.0.1", help="Address to listen on (127.0.0.1 is this computer only)")
 @click.option("--port", default=8000, type=int, help="Port to serve")
-def web(host: str, port: int):
+@click.option(
+    "--threads",
+    default=None,
+    type=click.IntRange(min=4),
+    help="How many requests to handle at once (default 16; each open job page following a log uses one)",
+)
+def web(host: str, port: int, threads: Optional[int]):
     """Start the web UI"""
-    from . import accounts
-    from .store import set_meta
-    from ravel_web.app import create_app
+    import errno
 
-    if host not in accounts.LOCAL_HOSTS and not accounts.has_admin():
+    from . import accounts
+    from .store import set_meta, state_dir
+    from ravel_web.app import create_app
+    from ravel_web.server import DEFAULT_THREADS, make_server
+
+    local = host in accounts.LOCAL_HOSTS
+    if not local and not accounts.has_admin():
         if not _stdin_is_terminal():
             console.print(
-                f"[red]ravel web won't listen on {host} until an admin account exists, "
+                f"[red]ravel web won't listen on {escape(host)} until an admin account exists, "
                 "so nobody else can use it unprotected.[/]\n"
                 "Create one with: ravel user create-admin <username>"
             )
             raise SystemExit(1)
         console.print(
-            f"[bold]First-time setup[/]\nOther people will be able to reach ravel at {host}. "
-            "Before that, create the admin account: the person who invites everyone else."
+            f"[bold]First-time setup[/]\nOthers on your network will be able to reach ravel at {escape(host)}. "
+            "Before that, create the admin account: the one who invites everyone else."
         )
         _prompt_create_admin()
 
+    app = create_app(require_sign_in=not local)
+    try:
+        server = make_server(app, host, port, threads or DEFAULT_THREADS)
+    except OSError as exc:
+        if exc.errno == errno.EADDRINUSE:
+            console.print(
+                f"[red]Port {port} on {escape(host)} is already in use.[/] Is ravel web already running? "
+                "Stop it, or pick another port with --port."
+            )
+        else:
+            console.print(f"[red]ravel web can't listen on {escape(host)}:{port}: {escape(str(exc))}[/]")
+        raise SystemExit(1)
+
     # Remember the address, so `ravel user invite` can print links that work.
-    set_meta("web_url", accounts.web_url_for(host, port))
-    app = create_app(require_sign_in=host not in accounts.LOCAL_HOSTS)
-    app.run(host=host, port=port, threaded=True)
+    url = accounts.web_url_for(host, port)
+    set_meta("web_url", url)
+    console.print(f"[green]ravel web is running at[/] {url}  [dim](Ctrl+C to stop)[/]")
+    console.print(f"[dim]Jobs, accounts and recipes: {escape(state_dir())}[/]", soft_wrap=True)
+    if local and not accounts.accounts_exist():
+        console.print("[dim]Only this computer can reach it, and there are no accounts yet, so there's no sign-in.[/]")
+    else:
+        console.print("[dim]Everyone signs in. Invite others with: ravel user invite <username>[/]")
+    previous = _stop_on_sigterm()
+    try:
+        server.run()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.close()
+        _restore_sigterm(previous)
+    console.print("Stopped ravel web.")
+
+
+def _stop_on_sigterm():
+    """Stop cleanly on SIGTERM (what `kill` and service managers like systemd
+    send) as well as Ctrl+C. Returns the handler it replaced, or None."""
+    import signal
+
+    def stop(_signum, _frame):
+        raise KeyboardInterrupt
+
+    try:
+        return signal.signal(signal.SIGTERM, stop)
+    except ValueError:  # not the main thread (some test runners)
+        return None
+
+
+def _restore_sigterm(previous) -> None:
+    import signal
+
+    if previous is not None:
+        signal.signal(signal.SIGTERM, previous)
 
 
 def _stdin_is_terminal() -> bool:

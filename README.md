@@ -18,13 +18,16 @@ Fast, local GPU scheduler with a shared, cross-terminal job queue and daemon.
 4. To install dependencies during build:
    - `RAVEL_BUILD_DEPS=1 ./build.sh`
 
-## Web UI Tutorial (Flask)
+## Web UI Tutorial
 1. Start the daemon (if it is not running):
    - `ravel daemon start`
 2. Launch the web UI:
    - `ravel web --host 127.0.0.1 --port 8000`
+   - It prints its address and the folder its jobs, accounts and recipes are in. Ctrl+C stops it.
 3. Open your browser:
    - `http://127.0.0.1:8000`
+
+`ravel web` runs on waitress, a production web server, so it's fine to leave running for a team. It handles 16 requests at once; each open job page following a live log uses one, so raise it with `--threads 32` if many are open at once. If the port is taken, it says so; pick another with `--port`.
 
 ## Sharing the web UI with your team
 The web UI is open to anyone on this computer while it listens only on `127.0.0.1` (the default). To let teammates in, it needs accounts:

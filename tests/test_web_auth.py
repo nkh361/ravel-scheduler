@@ -277,7 +277,10 @@ def test_ravel_web_requires_sign_in_beyond_localhost(monkeypatch):
 
     accounts.create_admin("root", PASSWORD)
     apps = []
-    monkeypatch.setattr("flask.Flask.run", lambda self, **kw: apps.append(self))
+    monkeypatch.setattr(
+        "ravel_web.server.make_server",
+        lambda app, host, port, threads: apps.append(app) or type("S", (), {"run": lambda s: None, "close": lambda s: None})(),
+    )
     CliRunner().invoke(cli_main, ["web", "--host", "10.0.0.5"])
     CliRunner().invoke(cli_main, ["web"])
     assert apps[0].config["RAVEL_REQUIRE_SIGN_IN"] is True

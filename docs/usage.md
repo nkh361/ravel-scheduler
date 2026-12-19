@@ -37,6 +37,8 @@ This guide explains how to install and use Ravel from the CLI, including common 
    - Uses a full-screen terminal view (like vim)
 8. Start the web UI:
    - `ravel web --host 127.0.0.1 --port 8000`
+   - Served by waitress with 16 threads; `--threads N` (at least 4) changes that. Each open job page following a log holds one thread while its stream is open.
+   - Listening anywhere but `127.0.0.1`, `localhost` or `::1` needs an admin account first (see below). Ctrl+C or `kill` stops it.
 9. View recent jobs:
    - `ravel logs --limit 10`
    - `ravel logs --failed`
