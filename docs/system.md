@@ -118,6 +118,20 @@ Web UI sign-in:
 4. `rerun` changes nothing. It answers `{"kind": "recipe" | "command", "form", "errors", "message"}`: the form for `POST /api/jobs`, filled in from the job (the recipe and its values, or the command, GPUs, time limit and folder) plus `"rerun_of": <id>`. The form is checked against today's recipe and folders, and `errors` lists anything that would be refused now, so the page can mark it. `start_problem` is added when the actor couldn't send that form (a member's typed command). The web form has no priority, memory tag, retries or dependencies, so a rerun from it starts without them; `ravel retry` keeps them all.
 5. `POST /api/jobs` with `rerun_of` needs permission to rerun that job (`403` otherwise, `400` if there's no such job). The new job's `submitted` event says `rerun_of`, and the old job gets a `rerun` event naming the new one.
 
+## Job page API
+1. `GET /api/jobs/<id>` (anyone signed in) answers `{"job", "status", "history", "actions", "log"}`:
+   - `job`: the list fields plus `started_at`, `returncode`, `gpus_assigned`, `memory_tag`, `retries`, `retry_count`, `retried_from` and `depends_on` (`[{"id", "status"}]`).
+   - `status`: `ravel/explain.py`'s `{"state", "label", "reason", "tone"}`. The reason says why, in plain words, and what to do when there's something to do: where a waiting job is in line and how many GPUs it needs, which dependency it waits for or is blocked by, when a running job's time limit stops it, why a job failed (time limit, exit code 127 for a command that couldn't start, 126, a signal, any other exit code, or ravel's own error), and who stopped, canceled or removed it. `tone` is `waiting`, `active`, `good`, `bad` or `neutral`.
+   - `history`: as `GET /api/jobs/<id>/history`.
+   - `actions`: what this actor can do now: `actions.available(job)` (what the job's state allows) filtered by permissions. The page shows these as buttons.
+   - `log`: `{"stream": "/api/jobs/<id>/log", "bytes": <log size>}`.
+2. `GET /api/jobs/<id>/log` streams the log as server-sent events (`ravel_web/logstream.py`):
+   - A new stream starts at the first whole line of the log's last 64 KiB (with a `skipped` event giving the bytes left out), then sends `log` events, `{"text"}`, with whole lines while the job runs (a carriage return counts as a line end, for progress bars). Each `log` event's `id` is the byte offset after its text. The stream reads at most 64 KiB at a time and never the whole file.
+   - When the job finishes, an `end` event, `{"status", "explain"}`, follows the last output; the page should close the stream then. A waiting job's stream waits for it to start.
+   - Resuming: EventSource reconnects by itself with `Last-Event-ID` (`retry: 2000` sets the delay), and `?from=<offset>` does the same by hand. A finished job whose log was all sent answers `204`, which stops the reconnecting.
+   - Through a reverse proxy: `X-Accel-Buffering: no` and `Cache-Control: no-cache`, and a `: still here` comment after 15 seconds without output.
+   - Each stream closes after 5 minutes and the browser reconnects from where it was, so a long job doesn't hold one of the server's threads for good. Each open stream still holds a thread while it's open, so the production server (B4, #34) needs enough threads for the job pages actors keep open.
+
 ## Live Log Files
 While a job is running, its stdout and stderr are written in real time to `~/.ravel/logs/<job_id>.log` (both streams are merged into one file). This powers `ravel tail --follow`.
 
