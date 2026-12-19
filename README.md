@@ -41,7 +41,7 @@ The web UI is open to anyone on this computer while it listens only on `127.0.0.
 
 Anyone with a shell on this machine can run these commands, so they're meant for a trusted team.
 
-Members and power users can only stop, cancel or rerun their own jobs; admins can manage anyone's. The web UI checks this on the server and says who can do it when it refuses. The command line isn't limited this way, since anyone with a shell on the machine can already stop anything it runs.
+Members and power users can only stop, cancel, rerun or remove their own jobs; admins can manage anyone's. Canceling a job that hasn't started can be undone for 10 seconds. Rerunning opens the job's form filled in, so you can change something before it runs. Removing a finished job hides it from the lists, and an admin can restore it for 30 days. The web UI checks this on the server and says who can do it when it refuses. The command line isn't limited this way, since anyone with a shell on the machine can already stop anything it runs.
 
 Every job shows who started it: `ravel logs`, `ravel queue`, the dashboard and the web UI all list its owner. Jobs you start from the command line belong to the ravel account with the same name as your login on this machine (`cli` if there isn't one), so it helps to invite teammates under their usual login names. Jobs from before owners were recorded show as `earlier jobs`.
 
@@ -155,7 +155,7 @@ What a form can't do: each value fills in its own argument and jobs never go thr
    - `ravel clear --all` (clears all jobs and their log files)
 8. Stop a running job:
    - `ravel stop <job_id>`
-9. Retry a failed or stopped job (re-queues with same command and settings):
+9. Retry a failed, stopped or canceled job (re-queues with same command and settings):
    - `ravel retry <job_id>`
    - `ravel retry --no-wait <job_id>` (enqueue and exit without waiting)
    - `ravel history <job_id>` (who submitted, stopped or reran a job, and when)

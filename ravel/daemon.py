@@ -20,6 +20,7 @@ from .store import (
     list_jobs,
     list_ready_jobs,
     mark_blocked_jobs_due_to_failed_deps,
+    purge_removed_jobs,
     read_log_tail,
     requeue_unstarted_job,
     set_job_finished,
@@ -35,6 +36,9 @@ def _state_dir() -> str:
         "RAVEL_STATE_DIR",
         os.path.join(os.path.expanduser("~"), ".ravel"),
     )
+
+
+PURGE_INTERVAL_SECONDS = 3600
 
 
 def _pid_path() -> str:
@@ -113,7 +117,12 @@ def run_daemon_forever(poll_interval: float = 1.0) -> None:
     max_workers = _get_max_workers()
     executor = ThreadPoolExecutor(max_workers=max_workers)
     active: set[Future] = set()
+    next_purge = 0.0
     while True:
+        if time.time() >= next_purge:
+            # Jobs removed more than RESTORE_DAYS ago can't be restored any more.
+            purge_removed_jobs()
+            next_purge = time.time() + PURGE_INTERVAL_SECONDS
         active = {f for f in active if not f.done()}
         did_work = run_once(executor=executor, active_futures=active)
         if not did_work:

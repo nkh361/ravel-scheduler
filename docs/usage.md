@@ -52,7 +52,7 @@ This guide explains how to install and use Ravel from the CLI, including common 
     - `ravel clear --all` (clears all jobs and their log files)
 12. Stop a running job:
     - `ravel stop <job_id>`
-13. Retry a failed or stopped job:
+13. Retry a failed, stopped or canceled job:
     - `ravel retry <job_id>` — re-queues with the same command, GPUs, priority, memory tag, and dependencies
     - `ravel retry --no-wait <job_id>` — enqueue and exit without waiting
     - The new job records which job it was retried from (`retried_from` field).
