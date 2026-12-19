@@ -10,7 +10,8 @@ dependencies = [
     "psutil",
     "rich",
     "docker",
-    "pyyaml>=6"
+    "pyyaml>=6",
+    "waitress>=3"
 ]
 
 [project.scripts]

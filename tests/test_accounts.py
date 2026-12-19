@@ -294,7 +294,17 @@ def test_cli_create_admin_needs_terminal(monkeypatch):
 
 def _fake_server(monkeypatch):
     calls = []
-    monkeypatch.setattr("flask.Flask.run", lambda self, **kw: calls.append(kw))
+    class FakeServer:
+        def __init__(self, app, host, port, threads):
+            calls.append({"app": app, "host": host, "port": port, "threads": threads})
+
+        def run(self):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("ravel_web.server.make_server", FakeServer)
     return calls
 
 

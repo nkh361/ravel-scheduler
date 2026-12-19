@@ -12,6 +12,9 @@ Ravel is a lightweight local scheduler with three main components:
    - Each job runs through a small wrapper (`ravel/runner.py`, started via `ravel/procs.py`) that records the job's exit code to a file.
 3. Store (`ravel/store.py`)
    - SQLite-backed job store that enables cross-terminal visibility.
+4. Web UI (`ravel_web/`)
+   - A Flask app (`app.py`, `auth.py`, `logstream.py`) served by waitress (`server.py`) through `ravel web`. `make_server` binds before anything is printed, so a taken port fails at once with a plain message. It uses 16 threads by default (`--threads`, at least 4), sets the `Server` header to `ravel`, and keeps waitress's defaults of sending output as it's written (so log stream events aren't held back) and closing connections idle for 120 seconds (a quiet log stream's 15-second heartbeat stays well inside that). SIGTERM stops it like Ctrl+C.
+   - Before it binds, `ravel web` refuses any address other than `127.0.0.1`, `localhost` or `::1` until an admin account exists. In a terminal it offers to create one; without one it exits with the `ravel user create-admin` command to run. On those local addresses with no accounts it needs no sign-in.
 
 ## Job Lifecycle
 1. `ravel run` enqueues a job in SQLite.
