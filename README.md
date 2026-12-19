@@ -45,6 +45,8 @@ Members and power users can only stop, cancel or rerun their own jobs; admins ca
 
 Every job shows who started it: `ravel logs`, `ravel queue`, the dashboard and the web UI all list its owner. Jobs you start from the command line belong to the ravel account with the same name as your login on this machine (`cli` if there isn't one), so it helps to invite teammates under their usual login names. Jobs from before owners were recorded show as `earlier jobs`.
 
+Every job also keeps a history of who did what to it, such as "Stopped by maya at 14:02". `ravel history <job_id>` prints it. Things ravel does by itself (a time limit running out, an automatic retry, picking jobs back up after a restart) show as `ravel`.
+
 Signing in:
 - Once any account exists, or whenever the web UI listens beyond `127.0.0.1`, every page asks you to sign in first and then brings you back to where you were going. You stay signed in for 14 days, or until you click **Sign out**.
 - After 5 wrong passwords in a row for a username, sign-in for that username pauses for a minute.
@@ -156,6 +158,7 @@ What a form can't do: each value fills in its own argument and jobs never go thr
 9. Retry a failed or stopped job (re-queues with same command and settings):
    - `ravel retry <job_id>`
    - `ravel retry --no-wait <job_id>` (enqueue and exit without waiting)
+   - `ravel history <job_id>` (who submitted, stopped or reran a job, and when)
 10. Manage the daemon:
    - `ravel daemon status`
    - `ravel daemon status --verbose`

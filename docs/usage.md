@@ -56,6 +56,7 @@ This guide explains how to install and use Ravel from the CLI, including common 
     - `ravel retry <job_id>` — re-queues with the same command, GPUs, priority, memory tag, and dependencies
     - `ravel retry --no-wait <job_id>` — enqueue and exit without waiting
     - The new job records which job it was retried from (`retried_from` field).
+    - `ravel history <job_id>` shows who did what to a job and when, one line each: "Submitted by maya at 14:02", "Rerun from the command line at 14:10 as job 3f2a9c1e", "Timed out by ravel at 15:00, after its time limit of 1h". `ravel` means ravel did it by itself: a time limit, an automatic retry, or recovery after a restart. Times from earlier days include the date.
 14. Submit a batch file (Ravelfile or jobs.txt):
    - `ravel submit Ravelfile --no-wait`
    - `ravel submit jobs.txt --no-wait`

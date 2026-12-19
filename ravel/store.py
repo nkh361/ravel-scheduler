@@ -47,6 +47,9 @@ OUTPUT_TAIL_BYTES = 64 * 1024
 # Who started a job: a ravel username, or one of these when there is none.
 CLI_OWNER = "cli"  # started from the CLI by an OS user with no ravel account
 EARLIER_JOBS_OWNER = "earlier jobs"  # created before ravel recorded owners
+# Who did something to a job that no actor asked for: timeouts, automatic
+# retries and recovery after a restart (see ravel/history.py).
+RAVEL_ACTOR = "ravel"
 
 
 def truncation_note(omitted_bytes: int, log_path: str) -> str:
@@ -160,12 +163,33 @@ def _init_db(conn: sqlite3.Connection) -> None:
             ON jobs(priority, created_at);
         CREATE INDEX IF NOT EXISTS idx_jobs_owner
             ON jobs(owner);
+        CREATE TABLE IF NOT EXISTS job_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            job_id TEXT NOT NULL,
+            action TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            at TEXT NOT NULL,
+            detail TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_job_events_job
+            ON job_events(job_id, id);
         CREATE INDEX IF NOT EXISTS idx_job_deps_job
             ON job_deps(job_id);
         CREATE INDEX IF NOT EXISTS idx_job_deps_depends
             ON job_deps(depends_on);
         """
     )
+    if version < 10:
+        # Jobs from before the history existed: their submission is the one
+        # thing we know (who and when), so start their history with it.
+        conn.execute(
+            """
+            INSERT INTO job_events (job_id, action, actor, at)
+            SELECT id, 'submitted', COALESCE(owner, ?), created_at FROM jobs
+            WHERE id NOT IN (SELECT job_id FROM job_events)
+            """,
+            (EARLIER_JOBS_OWNER,),
+        )
     if version < 5:
         _trim_stored_output(conn)
     conn.executescript(
@@ -203,7 +227,7 @@ def _init_db(conn: sqlite3.Connection) -> None:
         );
         """
     )
-    _set_schema_version(conn, 9)
+    _set_schema_version(conn, 10)
 
 
 def _trim_stored_output(conn: sqlite3.Connection) -> None:
@@ -284,9 +308,16 @@ def add_job(
     owner: str = CLI_OWNER,
     recipe: Optional[str] = None,
     recipe_values: Optional[Dict] = None,
+    submitted_by: Optional[str] = None,
+    submit_detail: Optional[Dict] = None,
 ) -> str:
     """Queue a job. ``recipe`` and ``recipe_values`` record the recipe and the
-    checked values it was started from, so it can be rerun from a form."""
+    checked values it was started from, so it can be rerun from a form.
+
+    The job's history starts with a "submitted" event by ``submitted_by``
+    (the owner unless given; ravel for automatic retries) with
+    ``submit_detail``, written in the same transaction as the job.
+    """
     job_id = str(uuid.uuid4())[:8]
     created_at = datetime.now().isoformat(timespec="seconds")
     with _connect() as conn:
@@ -321,7 +352,51 @@ def add_job(
                 "INSERT INTO job_deps (job_id, depends_on) VALUES (?, ?)",
                 [(job_id, dep) for dep in depends_on],
             )
+        _insert_event(conn, job_id, "submitted", submitted_by or owner, submit_detail, at=created_at)
     return job_id
+
+
+# --- Job history (see ravel/history.py for the actions and their wording) ---
+
+def add_job_event(job_id: str, action: str, actor: str, detail: Optional[Dict] = None) -> None:
+    """Record that ``actor`` did ``action`` to a job, now."""
+    with _connect() as conn:
+        _insert_event(conn, job_id, action, actor, detail)
+
+
+def _insert_event(
+    conn: sqlite3.Connection,
+    job_id: str,
+    action: str,
+    actor: str,
+    detail: Optional[Dict] = None,
+    at: Optional[str] = None,
+) -> None:
+    conn.execute(
+        "INSERT INTO job_events (job_id, action, actor, at, detail) VALUES (?, ?, ?, ?, ?)",
+        (
+            job_id,
+            action,
+            actor,
+            at or datetime.now().isoformat(timespec="seconds"),
+            json.dumps(detail) if detail else None,
+        ),
+    )
+
+
+def list_job_events(job_id: str) -> List[Dict]:
+    """A job's history, oldest first."""
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT action, actor, at, detail FROM job_events WHERE job_id = ? ORDER BY id",
+            (job_id,),
+        ).fetchall()
+    events = []
+    for row in rows:
+        event = dict(row)
+        event["detail"] = json.loads(event["detail"]) if event["detail"] else {}
+        events.append(event)
+    return events
 
 
 def add_dependencies(job_id: str, depends_on: List[str]) -> None:
@@ -570,6 +645,7 @@ def clear_jobs_for_tests() -> None:
         return
     with _connect() as conn:
         conn.execute("DELETE FROM job_deps")
+        conn.execute("DELETE FROM job_events")
         conn.execute("DELETE FROM jobs")
 
 
@@ -591,6 +667,7 @@ def clear_jobs(statuses: Optional[Iterable[str]] = None) -> int:
         if statuses is None:
             cleared_ids = [row[0] for row in conn.execute("SELECT id FROM jobs")]
             conn.execute("DELETE FROM job_deps")
+            conn.execute("DELETE FROM job_events")
             result = conn.execute("DELETE FROM jobs")
         else:
             cleared_ids, result = _clear_jobs_with_statuses(conn, statuses)
@@ -644,6 +721,9 @@ def _clear_jobs_with_statuses(conn: sqlite3.Connection, statuses: List[str]):
         WHERE job_id IN (SELECT id FROM _cleared_jobs)
            OR depends_on IN (SELECT id FROM _cleared_jobs)
         """
+    )
+    conn.execute(
+        "DELETE FROM job_events WHERE job_id IN (SELECT id FROM _cleared_jobs)"
     )
     result = conn.execute(
         "DELETE FROM jobs WHERE id IN (SELECT id FROM _cleared_jobs)"

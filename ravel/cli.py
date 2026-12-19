@@ -7,7 +7,7 @@ from typing import Optional
 import click
 from rich.markup import escape
 
-from . import procs
+from . import accounts, history, procs
 from .daemon import daemon_running, daemon_status, start_daemon, stop_daemon
 from .scheduler import add_job, list_jobs
 from .store import get_job, get_job_deps
@@ -149,6 +149,7 @@ def stop(job_id: str):
         status = latest["status"] if latest else "removed"
         console.print(f"[yellow]Job {job_id} already finished (status={status}).[/]")
         return
+    history.record(job_id, history.STOPPED, accounts.cli_owner())
 
     if not pid:
         # Claimed but its process hasn't started yet; the daemon sees the
@@ -319,7 +320,9 @@ def retry(job_id: str, no_wait: bool):
         timeout=job.get("timeout"),
         recipe=job.get("recipe"),
         recipe_values=job.get("recipe_values"),
+        submit_detail={"rerun_of": job_id},
     )
+    history.record(job_id, history.RERUN, accounts.cli_owner(), new_job=new_job_id)
 
     if not daemon_running():
         start_daemon()
@@ -329,6 +332,22 @@ def retry(job_id: str, no_wait: bool):
         return
 
     _wait_for_job(new_job_id)
+@main.command("history")
+@click.argument("job_id")
+def job_history(job_id: str):
+    """Show who did what to a job, and when"""
+    job = get_job(job_id)
+    if not job:
+        console.print(f"[red]There's no job {escape(job_id)}. It may have been cleared.[/]")
+        raise SystemExit(1)
+    events = history.job_history(job_id)
+    if not events:
+        console.print(f"[dim]Nothing has been recorded for {escape(job_id)} yet.[/]")
+        return
+    for event in events:
+        console.print(escape(event["text"]), highlight=False)
+
+
 @main.command()
 @click.argument("file", type=click.Path(exists=True, dir_okay=False))
 @click.option("--gpus", "-g", default=1, help="Number of GPUs")

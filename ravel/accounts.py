@@ -38,8 +38,9 @@ LINK_LIFETIME = timedelta(days=7)
 MIN_PASSWORD_LENGTH = 10
 MAX_PASSWORD_LENGTH = 1024
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
-# Owner labels for jobs that no account started (see store.CLI_OWNER).
-RESERVED_USERNAMES = {store.CLI_OWNER}
+# Labels ravel uses itself: the owner of jobs no account started
+# (store.CLI_OWNER), and the actor behind ravel's own actions (store.RAVEL_ACTOR).
+RESERVED_USERNAMES = {store.CLI_OWNER, store.RAVEL_ACTOR}
 
 # scrypt cost: about 50 ms and 16 MiB per hash, the standard interactive setting.
 SCRYPT_N, SCRYPT_R, SCRYPT_P = 2**14, 8, 1
@@ -130,8 +131,8 @@ def check_username(username: str) -> str:
         )
     if name.lower() in RESERVED_USERNAMES:
         raise AccountError(
-            f"\"{name}\" is used by ravel itself to label jobs started from the command line. "
-            "Choose another username."
+            f"\"{name}\" is used by ravel itself, to label jobs started from the command line "
+            "and its own actions. Choose another username."
         )
     return name
 

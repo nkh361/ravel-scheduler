@@ -23,6 +23,7 @@ def add_job(
     owner: Optional[str] = None,
     recipe: Optional[str] = None,
     recipe_values: Optional[dict] = None,
+    submit_detail: Optional[dict] = None,
 ) -> str:
     """Queue a job. The owner defaults to whoever is at the command line."""
     job_id = _add_job(
@@ -38,6 +39,7 @@ def add_job(
         owner=owner or accounts.cli_owner(),
         recipe=recipe,
         recipe_values=recipe_values,
+        submit_detail=submit_detail,
     )
     if not DASHBOARD_MODE:
         console.print(
