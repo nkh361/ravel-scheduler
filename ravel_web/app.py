@@ -1,12 +1,13 @@
 import os
 from typing import Optional
 
-from flask import Flask, jsonify, make_response, render_template, request
+from flask import Flask, Response, jsonify, make_response, render_template, request
 import psutil
 
-from ravel import accounts, actions, history, jobspec, permissions, recipes
+from ravel import accounts, actions, explain, history, jobspec, permissions, recipes
 from ravel.daemon import daemon_running, start_daemon
-from ravel.store import add_job, count_jobs_by_status, get_job, list_jobs, purge_removed_jobs
+from ravel.store import add_job, count_jobs_by_status, get_job, get_job_deps, list_jobs, purge_removed_jobs
+from ravel_web import logstream
 from ravel_web.auth import acting_actor, init_auth, job_owner
 
 
@@ -87,6 +88,54 @@ def create_app(require_sign_in: bool = False) -> Flask:
             purge_removed_jobs()
         jobs = list_jobs(statuses, removed=removed)[:limit]
         return jsonify({"jobs": [_serialize_job(j) for j in jobs]})
+
+    @app.get("/api/jobs/<job_id>")
+    def job_detail(job_id: str):
+        """One job: its details, its status in plain words with the reason
+        (``status``), its history, the actions this actor can take on it now,
+        and where to follow its log. Anyone signed in can see any job."""
+        job = get_job(job_id)
+        if not job:
+            return _error(f"There's no job {job_id}. It may have been cleared.", 404)
+        actor = acting_actor()
+        can = [
+            action
+            for action in actions.available(job)
+            if not permissions.job_action_problem(actor, job, action)
+        ]
+        return jsonify(
+            {
+                "job": _serialize_job_detail(job),
+                "status": explain.explain(job),
+                "history": history.job_history(job_id),
+                "actions": can,
+                "log": {"stream": f"/api/jobs/{job_id}/log", "bytes": logstream.log_size(job_id)},
+            }
+        )
+
+    @app.get("/api/jobs/<job_id>/log")
+    def job_log_stream(job_id: str):
+        """The job's log as server-sent events; see ravel_web/logstream.py.
+
+        Resumes from ``Last-Event-ID`` (or ``?from=<byte offset>``). Answers
+        204, which tells EventSource to stop reconnecting, when the job has
+        finished and everything up to that offset was already sent.
+        """
+        job = get_job(job_id)
+        if not job:
+            return _error(f"There's no job {job_id}. It may have been cleared.", 404)
+        resume = logstream.parse_offset(request.headers.get("Last-Event-ID") or request.args.get("from"))
+        if resume is not None and logstream.is_finished(job) and resume >= logstream.log_size(job_id):
+            return "", 204
+        offset, skipped = logstream.start_offset(job_id, resume)
+        return Response(
+            logstream.events(job_id, offset, skipped),
+            mimetype="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",  # nginx: send each event straight away
+            },
+        )
 
     @app.get("/api/jobs/<job_id>/history")
     def job_history(job_id: str):
@@ -260,6 +309,25 @@ def _serialize_job(job: dict) -> dict:
         "removed_at": job.get("removed_at"),
         "removed_by": job.get("removed_by"),
         "command": " ".join(job.get("command", [])),
+    }
+
+
+def _serialize_job_detail(job: dict) -> dict:
+    """Everything the job page shows; the list views use _serialize_job."""
+    deps = []
+    for dep_id in get_job_deps(job["id"]):
+        dep = get_job(dep_id)
+        deps.append({"id": dep_id, "status": dep["status"] if dep else "cleared"})
+    return {
+        **_serialize_job(job),
+        "started_at": job.get("started_at"),
+        "returncode": job.get("returncode"),
+        "gpus_assigned": job.get("gpus_assigned") or [],
+        "memory_tag": job.get("memory_tag"),
+        "retries": job.get("max_retries", 0),
+        "retry_count": job.get("retry_count", 0),
+        "retried_from": job.get("retried_from"),
+        "depends_on": deps,
     }
 
 

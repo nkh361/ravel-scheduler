@@ -1,0 +1,204 @@
+"""A job's status in plain words, with the reason: what the web UI shows at
+the top of a job's page.
+
+``explain(job)`` returns ``{"state", "label", "reason", "tone"}``:
+- ``state`` is the job's status (or ``removed``), for code;
+- ``label`` is a word or two for people, like "Waiting" or "Failed";
+- ``reason`` says why, and what to do next when there's something to do;
+- ``tone`` is ``waiting``, ``active``, ``good``, ``bad`` or ``neutral``, for colour.
+"""
+from datetime import datetime, timedelta
+from typing import Dict, List, Optional
+
+from . import history, store
+from .history import at_time, by, format_duration
+
+LABELS = {
+    "queued": ("Waiting", "waiting"),
+    "blocked": ("Can't run", "bad"),
+    "running": ("Running", "active"),
+    "done": ("Finished", "good"),
+    "failed": ("Failed", "bad"),
+    "stopped": ("Stopped", "neutral"),
+    "canceled": ("Canceled", "neutral"),
+}
+
+# Exit codes with a well-known meaning (see ravel/runner.py).
+COULD_NOT_START = 127
+NOT_EXECUTABLE = 126
+SIGNAL_NAMES = {2: "an interrupt (SIGINT)", 9: "SIGKILL", 15: "SIGTERM", 6: "SIGABRT", 11: "a crash (SIGSEGV)"}
+
+
+def explain(job: Dict, now: Optional[datetime] = None, daemon_running: Optional[bool] = None) -> Dict:
+    """``daemon_running`` is looked up when not given; it matters only for waiting jobs."""
+    now = now or datetime.now()
+    status = job["status"]
+    label, tone = LABELS.get(status, (status.capitalize(), "neutral"))
+    events = store.list_job_events(job["id"])
+    reason = _REASONS.get(status, lambda j, e, n, d: "")(job, events, now, daemon_running)
+    if job.get("removed_at"):
+        until = datetime.fromisoformat(job["removed_at"]) + timedelta(days=store.RESTORE_DAYS)
+        removed = (
+            f"Removed{by(job.get('removed_by') or '')} {at_time(job['removed_at'], now)}. "
+            f"An admin can restore it until {until.day} {until:%b}."
+        )
+        return {"state": "removed", "label": "Removed", "reason": f"{removed} {reason}".strip(), "tone": "neutral"}
+    return {"state": status, "label": label, "reason": reason, "tone": tone}
+
+
+# --- One reason per status ---------------------------------------------------
+
+def _queued(job: Dict, events: List[Dict], now: datetime, daemon_running: Optional[bool]) -> str:
+    unfinished = [d for d in _deps(job) if d["status"] != "done"]
+    if unfinished:
+        names = _list(f"job {d['id']} ({d['status']})" for d in unfinished)
+        return "It starts once " + (f"{names} finishes." if len(unfinished) == 1 else f"{names} have finished.")
+    if daemon_running is None:
+        from .daemon import daemon_running as _running
+
+        daemon_running = _running()
+    if not daemon_running:
+        return (
+            "ravel's scheduler isn't running, so nothing will start. Start it with "
+            "`ravel daemon start`, or submit a job from the web page, which starts it."
+        )
+    ready = [j["id"] for j in store.list_ready_jobs()]
+    ahead = ready.index(job["id"]) if job["id"] in ready else 0
+    gpus = job.get("gpus") or 0
+    need = f" It needs {gpus} free GPU{'s' if gpus != 1 else ''}." if gpus else ""
+    if ahead == 0:
+        return f"It's next in line.{need}"
+    return f"{ahead} other job{'s are' if ahead != 1 else ' is'} ahead of it.{need}"
+
+
+def _blocked(job: Dict, events: List[Dict], now: datetime, daemon_running: Optional[bool]) -> str:
+    if job.get("stderr") == "dependency was cleared before it completed":
+        return "A job it depends on was cleared before it finished, so it can't run. Rerun it without that dependency."
+    stuck = [d for d in _deps(job) if d["status"] in ("failed", "blocked", "stopped", "canceled")]
+    if not stuck:
+        return "A job it depends on didn't finish, so it can't run."
+    names = _list(f"job {d['id']} ({d['status']})" for d in stuck)
+    return f"It depends on {names}, so it can't run. Rerun {'that job' if len(stuck) == 1 else 'those jobs'}, then rerun this one."
+
+
+def _running(job: Dict, events: List[Dict], now: datetime, daemon_running: Optional[bool]) -> str:
+    started = job.get("started_at")
+    parts = []
+    if started:
+        parts.append(f"Started {at_time(started, now)}, {format_duration(_seconds_since(started, now))} ago")
+    else:
+        parts.append("Starting")
+    gpus = job.get("gpus_assigned") or []
+    if gpus:
+        parts[-1] += f", on GPU{'s' if len(gpus) != 1 else ''} {', '.join(map(str, gpus))}"
+    line = parts[0] + "."
+    if job.get("timeout") and started:
+        deadline = datetime.fromisoformat(started) + timedelta(seconds=job["timeout"])
+        line += (
+            f" ravel will stop it {at_time(deadline.isoformat(), now)} if it's still running "
+            f"(time limit {format_duration(job['timeout'])})."
+        )
+    return line
+
+
+def _done(job: Dict, events: List[Dict], now: datetime, daemon_running: Optional[bool]) -> str:
+    took = _took(job)
+    return f"It finished successfully {at_time(job.get('finished_at'), now)}{took}."
+
+
+def _failed(job: Dict, events: List[Dict], now: datetime, daemon_running: Optional[bool]) -> str:
+    stderr = job.get("stderr") or ""
+    code = job.get("returncode")
+    if stderr.startswith("timed out after"):
+        limit = format_duration(job.get("timeout")) if job.get("timeout") else "its time limit"
+        why = f"It ran past its time limit of {limit}, so ravel stopped it."
+    elif stderr.startswith("lost:"):
+        why = "It ended while ravel's scheduler wasn't running, and didn't record how it ended."
+    elif code == COULD_NOT_START:
+        why = (
+            "Its command couldn't be started (exit code 127). Check the program's name and "
+            "that it's installed; the log says more."
+        )
+    elif code == NOT_EXECUTABLE:
+        why = "Its command isn't allowed to run (exit code 126). Check that the file is a program you can run."
+    elif code is not None and code < 0:
+        signal = SIGNAL_NAMES.get(-code, f"signal {-code}")
+        why = f"It was ended by {signal}, from outside ravel. It may have run out of memory."
+    elif code is not None:
+        why = f"Its command exited with code {code}. The end of its log usually says why."
+    elif stderr:
+        why = f"ravel couldn't run it: {stderr}"
+    else:
+        why = "It didn't finish successfully."
+    return why + _retry_note(events)
+
+
+def _stopped(job: Dict, events: List[Dict], now: datetime, daemon_running: Optional[bool]) -> str:
+    event = _last(events, history.STOPPED)
+    if event:
+        return f"Stopped{by(event['actor'])} {at_time(event['at'], now)}{_took(job)}."
+    return f"Someone stopped it {at_time(job.get('finished_at'), now)}."
+
+
+def _canceled(job: Dict, events: List[Dict], now: datetime, daemon_running: Optional[bool]) -> str:
+    event = _last(events, history.CANCELED)
+    who = f"{by(event['actor'])} {at_time(event['at'], now)}" if event else ""
+    line = f"Canceled{who} before it started."
+    from .actions import undo_until
+
+    if undo_until(job):
+        line += " The cancel can still be undone for a few seconds."
+    return line
+
+
+_REASONS = {
+    "queued": _queued,
+    "blocked": _blocked,
+    "running": _running,
+    "done": _done,
+    "failed": _failed,
+    "stopped": _stopped,
+    "canceled": _canceled,
+}
+
+
+# --- Helpers -----------------------------------------------------------------
+
+def _deps(job: Dict) -> List[Dict]:
+    deps = []
+    for dep_id in store.get_job_deps(job["id"]):
+        dep = store.get_job(dep_id)
+        deps.append({"id": dep_id, "status": dep["status"] if dep else "cleared"})
+    return deps
+
+
+def _last(events: List[Dict], action: str) -> Optional[Dict]:
+    matching = [e for e in events if e["action"] == action]
+    return matching[-1] if matching else None
+
+
+def _retry_note(events: List[Dict]) -> str:
+    retried = _last(events, history.RETRIED)
+    if retried:
+        return f" ravel retried it as job {retried['detail'].get('new_job', '?')}."
+    return ""
+
+
+def _took(job: Dict) -> str:
+    """", after 3m" when the job has both a start and a finish time."""
+    started, finished = job.get("started_at"), job.get("finished_at")
+    if not started or not finished:
+        return ""
+    seconds = (datetime.fromisoformat(finished) - datetime.fromisoformat(started)).total_seconds()
+    return f", after {format_duration(max(0, int(seconds)))}"
+
+
+def _seconds_since(at: str, now: datetime) -> int:
+    return max(0, int((now - datetime.fromisoformat(at)).total_seconds()))
+
+
+def _list(items) -> str:
+    items = list(items)
+    if len(items) <= 1:
+        return "".join(items)
+    return ", ".join(items[:-1]) + " and " + items[-1]

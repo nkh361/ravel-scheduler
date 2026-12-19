@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
-from . import history, jobspec, procs, store
+from . import history, jobspec, permissions, procs, store
 
 STOP_GRACE_SECONDS = 10  # after asking nicely, how long before forcing a job to end
 
@@ -48,6 +48,21 @@ def _job(job_id: str) -> Dict:
 def _not_removed(job: Dict) -> None:
     if job.get("removed_at"):
         raise ActionRefused(f"Job {job['id']} was removed. An admin can restore it first.")
+
+
+def available(job: Dict) -> List[str]:
+    """The actions the job's state allows now, before permissions: what the
+    web UI may offer as buttons once permissions.job_action_problem agrees."""
+    if job.get("removed_at"):
+        return [permissions.RERUN, permissions.RESTORE]
+    status = job["status"]
+    if status == "running":
+        return [permissions.STOP, permissions.RERUN]
+    if status in ("queued", "blocked"):
+        return [permissions.CANCEL, permissions.RERUN]
+    if status == "canceled" and undo_until(job):
+        return [permissions.UNDO_CANCEL, permissions.RERUN, permissions.REMOVE]
+    return [permissions.RERUN, permissions.REMOVE]
 
 
 # --- Stop --------------------------------------------------------------------

@@ -56,8 +56,8 @@ def describe(event: Dict, now: Optional[datetime] = None) -> str:
     """One plain line for an event, like "Stopped by maya at 14:02"."""
     action = event["action"]
     detail = event.get("detail") or {}
-    who = _by(event["actor"])
-    when = _when(event["at"], now or datetime.now())
+    who = by(event["actor"])
+    when = at_time(event["at"], now or datetime.now())
 
     if action == SUBMITTED:
         line = f"Submitted{who} {when}"
@@ -98,7 +98,8 @@ def describe(event: Dict, now: Optional[datetime] = None) -> str:
     return f"{action.replace('_', ' ').capitalize()}{who} {when}"
 
 
-def _by(actor: str) -> str:
+def by(actor: str) -> str:
+    """" by maya", " from the command line", or "" for earlier jobs."""
     if actor == CLI_OWNER:
         return " from the command line"
     if actor == EARLIER_JOBS_OWNER or not actor:
@@ -106,7 +107,9 @@ def _by(actor: str) -> str:
     return f" by {actor}"
 
 
-def _when(at: str, now: datetime) -> str:
+def at_time(at: str, now: Optional[datetime] = None) -> str:
+    """"at 14:02" today, "on 3 Dec at 14:02" this year, else with the year too."""
+    now = now or datetime.now()
     try:
         moment = datetime.fromisoformat(at)
     except (TypeError, ValueError):
