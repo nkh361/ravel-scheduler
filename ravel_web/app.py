@@ -4,7 +4,7 @@ from typing import Optional
 from flask import Flask, jsonify, make_response, render_template, request
 import psutil
 
-from ravel import accounts, jobspec, permissions, recipes
+from ravel import accounts, history, jobspec, permissions, recipes
 from ravel.daemon import daemon_running, start_daemon
 from ravel.store import add_job, count_jobs_by_status, get_job, list_jobs
 from ravel_web.auth import acting_actor, init_auth, job_owner
@@ -79,6 +79,17 @@ def create_app(require_sign_in: bool = False) -> Flask:
         limit = int(request.args.get("limit", "50"))
         jobs = list_jobs(statuses)[:limit]
         return jsonify({"jobs": [_serialize_job(j) for j in jobs]})
+
+    @app.get("/api/jobs/<job_id>/history")
+    def job_history(job_id: str):
+        """Who did what to a job, oldest first, each with a plain line of ``text``.
+
+        Anyone signed in can see any job's history.
+        """
+        # TODO(C2, #36): show these lines on the job page.
+        if not get_job(job_id):
+            return _error(f"There's no job {job_id}. It may have been cleared.", 404)
+        return jsonify({"job_id": job_id, "history": history.job_history(job_id)})
 
     @app.get("/api/recipes")
     def recipe_list():

@@ -48,6 +48,13 @@ Key fields:
 15. `owner` (string): Who started the job. A job from the web UI belongs to the signed-in account. A job from the CLI belongs to the ravel account with the same name as the OS user (ignoring case), or to `cli` if there is none; `cli` can't be used as a username. `ravel retry` gives the new job to whoever ran it; an automatic retry keeps the failed job's owner. Jobs created before schema 8 are labelled `earlier jobs`.
 16. `recipe`, `recipe_values` (json) (nullable): The recipe a job was started from and its checked values, so it can be rerun from a pre-filled form. Retries, automatic or by `ravel retry`, keep them.
 
+Table: `job_events` (each job's activity history; `ravel/history.py`)
+1. `job_id`, `action`, `actor`, `at` (timestamp), `detail` (json, nullable). Read in `id` order, oldest first.
+2. Actions: `submitted`, `stopped`, `canceled`, `cancel_undone`, `rerun`, `removed` and `restored` by an actor (the account's username, or `cli`); `timed_out`, `retried`, `requeued`, `adopted` and `recovered` by `ravel`, which is reserved as a username like `cli`.
+3. `add_job` writes the `submitted` event in the same transaction as the job: by the owner, or by `ravel` for an automatic retry (detail `retry_of`, `attempt`, `of`). `ravel retry` records `rerun` on the old job (detail `new_job`) and the new job's `submitted` says `rerun_of`. `ravel stop` records `stopped`. The daemon records `timed_out` (detail `limit`) and `recovered` (detail `lost` when there was no exit code) only if it set the job's outcome, so a job stopped first isn't also shown as timed out. Cancel, undo, remove, restore and the web job actions will be recorded by B2 (#32).
+4. `history.describe(event)` turns an event into a line like "Stopped by maya at 14:02" (with the date when it isn't today); `cli` reads "from the command line", and `earlier jobs` leaves the actor out. `history.job_history(job_id)` gives every event with its `text`; `GET /api/jobs/<id>/history` returns them as `{"job_id", "history": [...]}` to anyone signed in, and `ravel history <id>` prints them.
+5. Databases from before schema 10 get one `submitted` event per job, from its owner and `created_at`. `ravel clear` deletes the cleared jobs' events.
+
 Table: `job_deps`
 1. `job_id` (string): The dependent job.
 2. `depends_on` (string): A prerequisite job ID.

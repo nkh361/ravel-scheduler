@@ -8,9 +8,10 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
 from typing import Mapping, Optional
 
-from . import procs, runner
+from . import history, procs, runner
 from .store import (
     CLI_OWNER,
+    RAVEL_ACTOR,
     add_job,
     db_path,
     get_job,
@@ -213,7 +214,7 @@ def _run_job(job_id: str, gpus_assigned: list[int]) -> None:
         return
 
     if timed_out:
-        _finish_job(job, None, stderr=f"timed out after {timeout}s")
+        _finish_job(job, None, stderr=f"timed out after {timeout}s", event=_timed_out(timeout))
     else:
         # Prefer the wrapper's record of the command's own exit code.
         recorded = runner.read_exit_code(exit_path)
@@ -225,8 +226,14 @@ def _finish_job(
     returncode: Optional[int],
     stderr: str = "",
     read_output: bool = True,
+    event: Optional[tuple[str, dict]] = None,
 ) -> None:
-    """Record a job's outcome, then apply its retry policy if it failed."""
+    """Record a job's outcome, then apply its retry policy if it failed.
+
+    ``event`` is ravel's (action, detail) for the job's history, such as a
+    timeout. It's recorded only if this call set the outcome, so a job someone
+    stopped first isn't also shown as timed out.
+    """
     job_id = job["id"]
     # Store only the end of the output; the full log stays on disk.
     stdout = read_log_tail(job_log_path(job_id)) if read_output else ""
@@ -245,12 +252,16 @@ def _finish_job(
         # status, save the output, and don't retry a job the user stopped.
         set_stopped_job_exit(job_id, returncode, stdout)
         return
+    if event:
+        action, detail = event
+        history.record(job_id, action, RAVEL_ACTOR, **detail)
 
     if status == "failed":
         retry_count = job.get("retry_count", 0)
         max_retries = job.get("max_retries", 0)
         if retry_count < max_retries:
-            add_job(
+            attempt = {"attempt": retry_count + 1, "of": max_retries}
+            new_job_id = add_job(
                 job["command"],
                 gpus=job["gpus"],
                 priority=job["priority"],
@@ -263,7 +274,14 @@ def _finish_job(
                 owner=job.get("owner") or CLI_OWNER,
                 recipe=job.get("recipe"),
                 recipe_values=job.get("recipe_values"),
+                submitted_by=RAVEL_ACTOR,
+                submit_detail={"retry_of": job_id, **attempt},
             )
+            history.record(job_id, history.RETRIED, RAVEL_ACTOR, new_job=new_job_id, **attempt)
+
+
+def _timed_out(limit: Optional[int]) -> tuple[str, dict]:
+    return history.TIMED_OUT, {"limit": limit}
 
 
 # --- Recovery after the daemon restarts ----------------------------------
@@ -290,9 +308,11 @@ def recover_running_jobs(watch: bool = True) -> dict[str, list[str]]:
         job_id = job["id"]
         if not job.get("pid"):
             if requeue_unstarted_job(job_id):
+                history.record(job_id, history.REQUEUED, RAVEL_ACTOR)
                 summary["requeued"].append(job_id)
             continue
         if procs.is_job_process(job["pid"], job.get("pid_created")):
+            history.record(job_id, history.ADOPTED, RAVEL_ACTOR)
             summary["adopted"].append(job_id)
             if watch:
                 threading.Thread(
@@ -307,12 +327,18 @@ def recover_running_jobs(watch: bool = True) -> dict[str, list[str]]:
     return summary
 
 
-def _finish_ended_job(job: dict) -> None:
+def _finish_ended_job(job: dict, after_restart: bool = True) -> None:
+    """Finish a job whose process ended while no daemon was waiting on it.
+
+    After a restart, ravel records in the job's history that it recorded the
+    finish. For a job this daemon adopted and watched to the end, there's only
+    something to say if the wrapper left no exit code.
+    """
     returncode = runner.read_exit_code(job_exit_path(job["id"]))
     if returncode is None:
-        _finish_job(job, None, stderr=LOST_JOB_MESSAGE)
+        _finish_job(job, None, stderr=LOST_JOB_MESSAGE, event=(history.RECOVERED, {"lost": True}))
     else:
-        _finish_job(job, returncode)
+        _finish_job(job, returncode, event=(history.RECOVERED, {}) if after_restart else None)
 
 
 def _watch_adopted_job(job: dict, poll_interval: float = 1.0) -> None:
@@ -327,10 +353,10 @@ def _watch_adopted_job(job: dict, poll_interval: float = 1.0) -> None:
     while procs.is_job_process(pid, pid_created):
         if deadline is not None and time.time() >= deadline:
             procs.kill_tree(pid)
-            _finish_job(job, None, stderr=f"timed out after {timeout}s")
+            _finish_job(job, None, stderr=f"timed out after {timeout}s", event=_timed_out(timeout))
             return
         time.sleep(poll_interval)
-    _finish_ended_job(job)
+    _finish_ended_job(job, after_restart=False)
 
 
 def _remove_quietly(path: str) -> None:
