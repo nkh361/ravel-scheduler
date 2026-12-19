@@ -175,8 +175,12 @@ def check_setting(name: str, value: Any) -> Any:
 
 # --- Jobs from the web UI ----------------------------------------------------------------
 
-RECIPE_REQUEST_KEYS = {"recipe", "fields"}
-COMMAND_REQUEST_KEYS = {COMMAND, GPUS, TIMEOUT, WORKING_DIR}
+# A web job stops after this long unless its recipe or the form says otherwise:
+# a forgotten job shouldn't hold GPUs for good. An empty time limit means none.
+DEFAULT_TIME_LIMIT = 24 * 3600
+OPTION_KEYS = {GPUS, TIMEOUT, RETRIES, PRIORITY}
+RECIPE_REQUEST_KEYS = {"recipe", "fields"} | OPTION_KEYS
+COMMAND_REQUEST_KEYS = {COMMAND, WORKING_DIR} | OPTION_KEYS
 
 
 def _unknown_keys(request: Dict[str, Any], allowed: set) -> List[Dict[str, str]]:
@@ -187,9 +191,38 @@ def _unknown_keys(request: Dict[str, Any], allowed: set) -> List[Dict[str, str]]
     ]
 
 
-def recipe_job(request: Dict[str, Any], book: Optional["recipes.RecipeBook"] = None) -> Dict[str, Any]:
-    """The job to queue for ``{"recipe": <id>, "fields": {<name>: <value>}}``.
+def _options(request: Dict[str, Any], gpus: int, time_limit: Optional[int], errors: List[Dict[str, str]]) -> Dict[str, Any]:
+    """The "More options" settings: GPUs, time limit, retries and priority.
 
+    A setting left out takes its default (``gpus``, ``time_limit``, no retries,
+    priority 0); a time limit sent empty means no limit.
+    """
+    try:
+        return check_job_options(
+            gpus=request.get(GPUS, gpus),
+            time_limit=request[TIMEOUT] if TIMEOUT in request else time_limit,
+            retries=request.get(RETRIES, 0),
+            priority=request.get(PRIORITY, 0),
+        )
+    except JobSpecError as exc:
+        errors.extend(exc.errors)
+        return {}
+
+
+def _add_job_options(options: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "gpus": options[GPUS],
+        "timeout": options[TIMEOUT],
+        "max_retries": options[RETRIES],
+        "priority": options[PRIORITY],
+    }
+
+
+def recipe_job(request: Dict[str, Any], book: Optional["recipes.RecipeBook"] = None) -> Dict[str, Any]:
+    """The job to queue for ``{"recipe": <id>, "fields": {<name>: <value>}}``,
+    with optional ``gpus``, ``time_limit``, ``retries`` and ``priority``.
+
+    GPUs and time limit default to the recipe's (24 hours if it sets none).
     Returns keyword arguments for store.add_job (all but the owner). Raises
     JobSpecError with every problem, per field.
     """
@@ -217,49 +250,101 @@ def recipe_job(request: Dict[str, Any], book: Optional["recipes.RecipeBook"] = N
         errors.append({"field": "recipe", "message": message})
         raise JobSpecError(errors)
 
+    filled = None
     try:
         filled = recipes.fill_recipe(recipe, fields)
     except recipes.RecipeValuesError as exc:
         errors.extend(exc.errors)
+    options = _options(request, recipe.gpus, recipe.time_limit or DEFAULT_TIME_LIMIT, errors)
     if errors:
         raise JobSpecError(errors)
     return {
         "command": list(filled.command),
-        "gpus": filled.gpus,
-        "timeout": filled.timeout,
         "cwd": filled.cwd,
         "recipe": recipe.id,
         "recipe_values": filled.values,
+        **_add_job_options(options),
     }
 
 
 def command_job(request: Dict[str, Any]) -> Dict[str, Any]:
-    """The job to queue for a typed command:
-    ``{"command": ..., "gpus": 1, "time_limit": "30m", "working_dir": "~/project"}``.
+    """The job to queue for a typed command: ``{"command": ..., "working_dir":
+    "~/project"}`` with optional ``gpus``, ``time_limit``, ``retries`` and
+    ``priority``.
 
-    Only gpus, time limit and working folder can be set; they default to 1 GPU,
-    no limit and the home folder. Raises JobSpecError with every problem.
+    Defaults: the home folder, 1 GPU, 24 hours, no retries, priority 0.
+    Raises JobSpecError with every problem.
     """
     errors = _unknown_keys(request, COMMAND_REQUEST_KEYS)
-    options: Dict[str, Any] = {}
+    options = _options(request, 1, DEFAULT_TIME_LIMIT, errors)
+    cwd = None
     try:
-        options = check_job_options(
-            gpus=request.get(GPUS, 1),
-            time_limit=request.get(TIMEOUT),
-            working_dir=request.get(WORKING_DIR) or "~",
-        )
-    except JobSpecError as exc:
-        errors.extend(exc.errors)
+        cwd = check_working_dir(request.get(WORKING_DIR) or "~")
+    except ValueError as exc:
+        errors.append({"field": WORKING_DIR, "message": str(exc)})
     command: List[str] = []
     try:
-        command = parse_command(request.get(COMMAND), options.get(WORKING_DIR) or os.path.expanduser("~"))
+        command = parse_command(request.get(COMMAND), cwd or os.path.expanduser("~"))
     except ValueError as exc:
         errors.append({"field": COMMAND, "message": str(exc)})
     if errors:
         raise JobSpecError(errors)
-    return {
-        "command": command,
-        "gpus": options[GPUS],
-        "timeout": options[TIMEOUT],
-        "cwd": options[WORKING_DIR],
-    }
+    return {"command": command, "cwd": cwd, **_add_job_options(options)}
+
+
+# --- The sentence above Run ----------------------------------------------------------------
+
+SUMMARY_COMMAND_CHARS = 60
+
+
+def summarize(spec: Dict[str, Any], recipe_name: Optional[str] = None) -> str:
+    """One sentence that sums a job up before it's run, from recipe_job or
+    command_job's result, e.g. "Runs Feature pipeline on 1 GPU and stops it
+    after 24 hours if it's still running."
+    """
+    if recipe_name:
+        what = recipe_name
+    else:
+        text = shlex.join(spec["command"])
+        if len(text) > SUMMARY_COMMAND_CHARS:
+            text = text[: SUMMARY_COMMAND_CHARS - 1] + "…"
+        what = f"“{text}” in {_home_short(spec.get('cwd'))}"
+    gpus = spec.get("gpus", 1)
+    where = "without a GPU" if gpus == 0 else f"on {gpus} GPU{'s' if gpus != 1 else ''}"
+    timeout = spec.get("timeout")
+    if timeout:
+        sentence = f"Runs {what} {where} and stops it after {long_duration(timeout)} if it's still running."
+    else:
+        sentence = f"Runs {what} {where}, with no time limit."
+    retries = spec.get("max_retries") or 0
+    if retries:
+        sentence += f" If it fails, ravel tries again up to {retries} time{'s' if retries != 1 else ''}."
+    priority = spec.get("priority") or 0
+    if priority > 0:
+        sentence += f" Priority {priority}: it goes ahead of waiting jobs with a lower priority."
+    elif priority < 0:
+        sentence += f" Priority {priority}: waiting jobs with a higher priority go first."
+    return sentence
+
+
+def long_duration(seconds: int) -> str:
+    """86400 → "24 hours", 5400 → "1 hour 30 minutes", 90 → "1 minute 30 seconds"."""
+    hours, rest = divmod(int(seconds), 3600)
+    minutes, secs = divmod(rest, 60)
+    parts = [
+        f"{n} {unit}{'s' if n != 1 else ''}"
+        for n, unit in ((hours, "hour"), (minutes, "minute"), (secs, "second"))
+        if n
+    ]
+    return " ".join(parts) or "0 seconds"
+
+
+def _home_short(path: Optional[str]) -> str:
+    if not path:
+        return "your home folder"
+    home = os.path.expanduser("~")
+    if path == home:
+        return "your home folder"
+    if path.startswith(home + os.sep):
+        return "~" + path[len(home):]
+    return path

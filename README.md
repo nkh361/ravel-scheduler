@@ -26,6 +26,7 @@ Fast, local GPU scheduler with a shared, cross-terminal job queue and daemon.
    - It prints its address and the folder its jobs, accounts and recipes are in. Ctrl+C stops it.
 3. Open your browser:
    - `http://127.0.0.1:8000`
+4. Start a job: click **New job**, pick a recipe, fill in its fields and press **Run**. Mistakes are pointed out as you type, and a sentence above Run sums up what will happen. **More options** holds GPUs, the time limit (24 hours unless the recipe says otherwise), retries and priority. Power users and admins also get a **Command** tab for typing a command.
 
 `ravel web` runs on waitress, a production web server, so it's fine to leave running for a team. It handles 16 requests at once; each open job page following a live log uses one, so raise it with `--threads 32` if many are open at once. If the port is taken, it says so; pick another with `--port`.
 

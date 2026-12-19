@@ -223,21 +223,22 @@ def rerun_form(job: Dict) -> Dict:
     checked against today's recipe and folders, so ``errors`` lists anything
     that would be refused now, like a field the recipe no longer has.
 
-    The web form has no priority, memory tag, retries or dependencies, so a
-    rerun from it starts without them.
+    The web form has no memory tag or dependencies, so a rerun from it starts
+    without them.
     """
+    timeout = job.get("timeout")
+    options = {
+        "gpus": job.get("gpus", 1),
+        "time_limit": history.format_duration(timeout) if timeout else "",
+        "retries": job.get("max_retries") or 0,
+        "priority": job.get("priority") or 0,
+    }
     if job.get("recipe"):
         kind = "recipe"
-        form = {"recipe": job["recipe"], "fields": dict(job.get("recipe_values") or {})}
+        form = {"recipe": job["recipe"], "fields": dict(job.get("recipe_values") or {}), **options}
     else:
         kind = "command"
-        timeout = job.get("timeout")
-        form = {
-            "command": shlex.join(job["command"]),
-            "gpus": job.get("gpus", 1),
-            "time_limit": history.format_duration(timeout) if timeout else "",
-            "working_dir": job.get("cwd") or "~",
-        }
+        form = {"command": shlex.join(job["command"]), "working_dir": job.get("cwd") or "~", **options}
     errors: List[Dict] = []
     try:
         if kind == "recipe":

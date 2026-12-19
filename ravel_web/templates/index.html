@@ -52,6 +52,15 @@
         padding: 16px;
         box-shadow: 0 10px 24px rgba(0,0,0,0.2);
       }
+      .new-job {
+        color: #0f1115;
+        background: var(--accent);
+        font-weight: 700;
+        text-decoration: none;
+        border-radius: 8px;
+        padding: 8px 14px;
+      }
+      .new-job:focus-visible { outline: 3px solid rgba(69, 192, 165, 0.5); outline-offset: 2px; }
       .header-right { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
       .account { display: flex; align-items: center; gap: 10px; margin: 0; }
       .account strong { color: var(--text); }
@@ -148,6 +157,7 @@
         <div class="filters" id="filters"></div>
       </div>
       <div class="header-right">
+        <a class="new-job" href="/new">+ New job</a>
         {% if actor %}
         <form class="account" method="post" action="{{ url_for('logout') }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />

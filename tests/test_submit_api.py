@@ -117,7 +117,7 @@ def test_recipe_job_belongs_to_signed_in_actor(recipe_folder):
         ({"recipe": "train", "fields": {"tag": "--force"}}, "tag", "Tag can't start with a dash, so it can't be mistaken for an option."),
         ({"recipe": "train", "fields": {"tag": "x" * 21}}, "tag", "Tag can be at most 20 characters."),
         ({"recipe": "train", "fields": {"tag": "x", "out": "/etc"}}, "out", None),
-        ({"recipe": "train", "fields": {"tag": "x"}, "gpus": 8}, "gpus", '"gpus" isn\'t something you can set here.'),
+        ({"recipe": "train", "fields": {"tag": "x"}, "working_dir": "/"}, "working_dir", '"working_dir" isn\'t something you can set here.'),
     ],
 )
 def test_recipe_errors_per_field(recipe_folder, body, field, message):
@@ -146,7 +146,8 @@ def test_command_job_with_defaults():
     assert response.status_code == 201
     job = store.get_job(response.get_json()["job"]["id"])
     assert job["command"] == ["echo", "hello there"]
-    assert job["gpus"] == 1 and job["timeout"] is None and job["cwd"] == HOME
+    assert job["gpus"] == 1 and job["timeout"] == 24 * 3600 and job["cwd"] == HOME
+    assert job["max_retries"] == 0 and job["priority"] == 0
     assert job["recipe"] is None and job["recipe_values"] is None
 
 
@@ -181,7 +182,7 @@ def test_command_is_not_run_through_a_shell():
         ({"command": "echo", "working_dir": "project"}, "working_dir", 'Working folder must be a full path, like ~/project or /data/project, not "project".'),
         ({"command": "echo", "working_dir": "/no/such/folder"}, "working_dir", "There's no folder /no/such/folder on this machine."),
         ({"command": "echo", "working_dir": 7}, "working_dir", "Working folder must be a folder, like ~/project."),
-        ({"command": "echo", "priority": 99}, "priority", '"priority" isn\'t something you can set here.'),
+        ({"command": "echo", "memory_tag": "big"}, "memory_tag", '"memory_tag" isn\'t something you can set here.'),
         ({"command": "echo", "recipe": "train"}, "recipe", '"recipe" isn\'t something you can set here.'),
     ],
 )
