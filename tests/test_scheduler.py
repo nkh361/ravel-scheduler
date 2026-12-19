@@ -1335,7 +1335,7 @@ def test_stop_reports_job_finished_in_the_meantime(monkeypatch, tmp_path):
     monkeypatch.setattr(store, "get_job", get_job_then_finish)
     result = CliRunner().invoke(cli_main, ["stop", job_id])
 
-    assert "already finished (status=done)" in result.output
+    assert "already finished (done)" in result.output
     assert real_get_job(job_id)["status"] == "done"
 
 
@@ -1363,7 +1363,7 @@ def test_stop_job_that_is_not_running(monkeypatch, tmp_path):
 
     result = CliRunner().invoke(cli_main, ["stop", job_id])
 
-    assert "is not running (status=queued)" in result.output
+    assert "isn't running, it's queued. Cancel it instead." in result.output
     assert get_job(job_id)["status"] == "queued"
 
 
@@ -1874,5 +1874,5 @@ def test_web_summary_counts(monkeypatch, tmp_path):
     response = create_app().test_client().get("/api/summary")
 
     assert response.get_json()["counts"] == {
-        "queued": 1, "running": 0, "blocked": 0, "failed": 1, "done": 0,
+        "queued": 1, "running": 0, "blocked": 0, "failed": 1, "done": 0, "stopped": 0, "canceled": 0,
     }

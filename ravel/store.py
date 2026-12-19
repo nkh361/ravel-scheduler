@@ -2,7 +2,7 @@ import json
 import os
 import sqlite3
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Dict, Iterable, List, Optional
 
 from .utils import console
@@ -47,6 +47,13 @@ OUTPUT_TAIL_BYTES = 64 * 1024
 # Who started a job: a ravel username, or one of these when there is none.
 CLI_OWNER = "cli"  # started from the CLI by an OS user with no ravel account
 EARLIER_JOBS_OWNER = "earlier jobs"  # created before ravel recorded owners
+# How long a cancel can be undone, and how long a removed job can be restored.
+UNDO_CANCEL_SECONDS = 10
+RESTORE_DAYS = 30
+
+# Final statuses: the job won't run (again). Only these can be removed.
+FINISHED_STATUSES = ("done", "failed", "stopped", "canceled")
+
 # Who did something to a job that no actor asked for: timeouts, automatic
 # retries and recovery after a restart (see ravel/history.py).
 RAVEL_ACTOR = "ravel"
@@ -131,7 +138,10 @@ def _init_db(conn: sqlite3.Connection) -> None:
             retry_count INTEGER NOT NULL DEFAULT 0,
             owner TEXT,
             recipe TEXT,
-            recipe_values TEXT
+            recipe_values TEXT,
+            canceled_at TEXT,
+            removed_at TEXT,
+            removed_by TEXT
         );
         CREATE TABLE IF NOT EXISTS job_deps (
             job_id TEXT NOT NULL,
@@ -151,6 +161,9 @@ def _init_db(conn: sqlite3.Connection) -> None:
     _ensure_column(conn, "jobs", "owner", "TEXT")
     _ensure_column(conn, "jobs", "recipe", "TEXT")
     _ensure_column(conn, "jobs", "recipe_values", "TEXT")
+    _ensure_column(conn, "jobs", "canceled_at", "TEXT")
+    _ensure_column(conn, "jobs", "removed_at", "TEXT")
+    _ensure_column(conn, "jobs", "removed_by", "TEXT")
     if version < 8:
         conn.execute(
             "UPDATE jobs SET owner = ? WHERE owner IS NULL", (EARLIER_JOBS_OWNER,)
@@ -163,6 +176,8 @@ def _init_db(conn: sqlite3.Connection) -> None:
             ON jobs(priority, created_at);
         CREATE INDEX IF NOT EXISTS idx_jobs_owner
             ON jobs(owner);
+        CREATE INDEX IF NOT EXISTS idx_jobs_removed
+            ON jobs(removed_at);
         CREATE TABLE IF NOT EXISTS job_events (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             job_id TEXT NOT NULL,
@@ -227,7 +242,7 @@ def _init_db(conn: sqlite3.Connection) -> None:
         );
         """
     )
-    _set_schema_version(conn, 10)
+    _set_schema_version(conn, 11)
 
 
 def _trim_stored_output(conn: sqlite3.Connection) -> None:
@@ -435,13 +450,27 @@ def _summary_columns(conn: sqlite3.Connection, alias: str = "") -> str:
 
 
 def count_jobs_by_status() -> Dict[str, int]:
+    """How many jobs have each status, not counting removed jobs."""
     with _connect() as conn:
-        rows = conn.execute("SELECT status, COUNT(*) FROM jobs GROUP BY status").fetchall()
+        rows = conn.execute(
+            "SELECT status, COUNT(*) FROM jobs WHERE removed_at IS NULL GROUP BY status"
+        ).fetchall()
     return {row[0]: row[1] for row in rows}
 
 
-def list_jobs(statuses: Optional[Iterable[str]] = None) -> List[Dict]:
-    """List jobs without their stored output (see _summary_columns)."""
+def _removed_filter(removed: Optional[bool], prefix: str = "AND") -> str:
+    """SQL for list_jobs' ``removed``: False hides removed jobs, True lists only
+    them, None lists both."""
+    if removed is None:
+        return ""
+    return f" {prefix} removed_at IS {'NOT ' if removed else ''}NULL"
+
+
+def list_jobs(statuses: Optional[Iterable[str]] = None, removed: Optional[bool] = False) -> List[Dict]:
+    """List jobs without their stored output (see _summary_columns).
+
+    Removed jobs are left out unless ``removed`` is True (only them) or None (all).
+    """
     with _connect() as conn:
         columns = _summary_columns(conn)
         if statuses:
@@ -450,19 +479,19 @@ def list_jobs(statuses: Optional[Iterable[str]] = None) -> List[Dict]:
             rows = conn.execute(
                 f"""
                 SELECT {columns} FROM jobs
-                WHERE status IN ({placeholders})
+                WHERE status IN ({placeholders}){_removed_filter(removed)}
                 ORDER BY created_at
                 """,
                 list(statuses),
             ).fetchall()
         else:
             rows = conn.execute(
-                f"SELECT {columns} FROM jobs ORDER BY created_at"
+                f"SELECT {columns} FROM jobs{_removed_filter(removed, 'WHERE')} ORDER BY created_at"
             ).fetchall()
     return [_row_to_job(row) for row in rows]
 
 def list_recent_jobs(limit: int = 10, statuses: Optional[Iterable[str]] = None) -> List[Dict]:
-    """List the most recent jobs without their stored output."""
+    """List the most recent jobs, not counting removed ones, without their stored output."""
     with _connect() as conn:
         columns = _summary_columns(conn)
         if statuses:
@@ -471,7 +500,7 @@ def list_recent_jobs(limit: int = 10, statuses: Optional[Iterable[str]] = None) 
             rows = conn.execute(
                 f"""
                 SELECT {columns} FROM jobs
-                WHERE status IN ({placeholders})
+                WHERE status IN ({placeholders}) AND removed_at IS NULL
                 ORDER BY created_at DESC, rowid DESC
                 LIMIT ?
                 """,
@@ -481,6 +510,7 @@ def list_recent_jobs(limit: int = 10, statuses: Optional[Iterable[str]] = None) 
             rows = conn.execute(
                 f"""
                 SELECT {columns} FROM jobs
+                WHERE removed_at IS NULL
                 ORDER BY created_at DESC, rowid DESC
                 LIMIT ?
                 """,
@@ -511,6 +541,8 @@ def list_ready_jobs(limit: Optional[int] = None) -> List[Dict]:
 
 
 def mark_blocked_jobs_due_to_failed_deps() -> int:
+    """Block queued jobs that can never become ready: a dependency failed, is
+    blocked, was stopped, or was canceled and can no longer be undone."""
     with _connect() as conn:
         result = conn.execute(
             """
@@ -522,11 +554,88 @@ def mark_blocked_jobs_due_to_failed_deps() -> int:
                 FROM job_deps d
                 JOIN jobs dep ON dep.id = d.depends_on
                 WHERE d.job_id = jobs.id
-                  AND dep.status IN ('failed', 'blocked')
+                  AND (dep.status IN ('failed', 'blocked', 'stopped')
+                       OR (dep.status = 'canceled' AND dep.canceled_at <= ?))
               )
-            """
+            """,
+            (_seconds_ago(UNDO_CANCEL_SECONDS),),
         )
     return result.rowcount
+
+
+def _now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def _seconds_ago(seconds: float) -> str:
+    return (datetime.now() - timedelta(seconds=seconds)).isoformat(timespec="seconds")
+
+
+# --- Cancel, remove and restore (see ravel/actions.py) -----------------------
+# Each changes the job only if it's still in the state the action needs, in
+# one UPDATE, so two actors (or an actor and the daemon) can't both win.
+
+def cancel_waiting_job(job_id: str) -> bool:
+    """queued or blocked → canceled. False if it isn't waiting any more."""
+    with _connect() as conn:
+        result = conn.execute(
+            """
+            UPDATE jobs SET status = 'canceled', canceled_at = ?, finished_at = ?
+            WHERE id = ? AND status IN ('queued', 'blocked') AND removed_at IS NULL
+            """,
+            (_now(), _now(), job_id),
+        )
+    return result.rowcount == 1
+
+
+def undo_cancel(job_id: str) -> bool:
+    """canceled → queued, within UNDO_CANCEL_SECONDS of the cancel."""
+    with _connect() as conn:
+        result = conn.execute(
+            """
+            UPDATE jobs SET status = 'queued', canceled_at = NULL, finished_at = NULL
+            WHERE id = ? AND status = 'canceled' AND canceled_at > ? AND removed_at IS NULL
+            """,
+            (job_id, _seconds_ago(UNDO_CANCEL_SECONDS)),
+        )
+    return result.rowcount == 1
+
+
+def remove_job(job_id: str, removed_by: str) -> bool:
+    """Hide a finished job from the lists. False if it isn't finished or is already removed."""
+    placeholders = ",".join("?" for _ in FINISHED_STATUSES)
+    with _connect() as conn:
+        result = conn.execute(
+            f"""
+            UPDATE jobs SET removed_at = ?, removed_by = ?
+            WHERE id = ? AND removed_at IS NULL AND status IN ({placeholders})
+            """,
+            (_now(), removed_by, job_id, *FINISHED_STATUSES),
+        )
+    return result.rowcount == 1
+
+
+def restore_job(job_id: str) -> bool:
+    """Show a removed job again, within RESTORE_DAYS of its removal."""
+    with _connect() as conn:
+        result = conn.execute(
+            """
+            UPDATE jobs SET removed_at = NULL, removed_by = NULL
+            WHERE id = ? AND removed_at IS NOT NULL AND removed_at > ?
+            """,
+            (job_id, _seconds_ago(RESTORE_DAYS * 86400)),
+        )
+    return result.rowcount == 1
+
+
+def purge_removed_jobs() -> int:
+    """Delete jobs removed more than RESTORE_DAYS ago, with their logs and history."""
+    with _connect() as conn:
+        cleared_ids, result = _delete_jobs(
+            conn, "removed_at IS NOT NULL AND removed_at <= ?", [_seconds_ago(RESTORE_DAYS * 86400)]
+        )
+    _remove_job_files(cleared_ids)
+    return result.rowcount if result.rowcount is not None else 0
 
 
 def try_claim_job(job_id: str, gpus_assigned: List[int]) -> bool:
@@ -690,13 +799,23 @@ def _clear_jobs_with_statuses(conn: sqlite3.Connection, statuses: List[str]):
     Returns the deleted job IDs and the DELETE's cursor.
     """
     placeholders = ",".join("?" for _ in statuses)
+    return _delete_jobs(conn, f"status IN ({placeholders})", statuses)
+
+
+def _delete_jobs(conn: sqlite3.Connection, where: str, params: List):
+    """Delete the jobs matching ``where``, their history and dependency edges.
+
+    Queued jobs left behind that depended on a deleted job which hadn't
+    finished successfully are blocked. Returns the deleted job IDs and the
+    DELETE's cursor.
+    """
     conn.execute("DROP TABLE IF EXISTS temp._cleared_jobs")
     conn.execute(
         f"""
         CREATE TEMP TABLE _cleared_jobs AS
-        SELECT id, status FROM jobs WHERE status IN ({placeholders})
+        SELECT id, status FROM jobs WHERE {where}
         """,
-        statuses,
+        params,
     )
     cleared_ids = [row[0] for row in conn.execute("SELECT id FROM _cleared_jobs")]
     conn.execute(

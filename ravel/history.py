@@ -34,10 +34,6 @@ ACTIONS = {
     TIMED_OUT, RETRIED, REQUEUED, ADOPTED, RECOVERED,
 }
 
-# TODO(B2, #32): record CANCELED, CANCEL_UNDONE, REMOVED, RESTORED and RERUN
-# (and STOPPED) from the web job actions once they exist.
-
-
 def record(job_id: str, action: str, actor: str, **detail) -> None:
     """Record that ``actor`` did ``action`` to a job, now."""
     if action not in ACTIONS:

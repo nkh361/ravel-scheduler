@@ -7,7 +7,7 @@ from typing import Optional
 import click
 from rich.markup import escape
 
-from . import accounts, history, procs
+from . import accounts, actions, history
 from .daemon import daemon_running, daemon_status, start_daemon, stop_daemon
 from .scheduler import add_job, list_jobs
 from .store import get_job, get_job_deps
@@ -130,56 +130,15 @@ def clear(only_queued: bool, all_jobs: bool, yes: bool):
 @click.argument("job_id")
 def stop(job_id: str):
     """Stop a running job by ID"""
-    from .store import get_job, set_job_finished
-
-    job = get_job(job_id)
-    if not job:
-        console.print("[red]Job not found.[/]")
-        return
-    if job["status"] != "running":
-        console.print(f"[yellow]Job {job_id} is not running (status={job['status']}).[/]")
-        return
-    pid = job.get("pid")
-
-    # Mark the job stopped *before* ending its process. The daemon's worker
-    # only records a final status while the job is still running, so once
-    # this write lands the worker can't overwrite it with "failed" or retry it.
-    if not set_job_finished(job_id, "stopped", None, "", "stopped by user"):
-        latest = get_job(job_id)
-        status = latest["status"] if latest else "removed"
-        console.print(f"[yellow]Job {job_id} already finished (status={status}).[/]")
-        return
-    history.record(job_id, history.STOPPED, accounts.cli_owner())
-
-    if not pid:
-        # Claimed but its process hasn't started yet; the daemon sees the
-        # stopped status and won't start it (or kills it straight away).
-        console.print(f"[yellow]Stopped {job_id} before its process started.[/]")
-        return
-
-    pid_created = job.get("pid_created")
-    if not procs.is_job_process(pid, pid_created):
-        console.print(f"[yellow]Stopped {job_id} (its process had already exited).[/]")
-        return
-
     try:
-        # Ask nicely: the job wrapper passes SIGTERM on to the command.
-        procs.request_stop(pid)
-        if _wait_for_exit(pid, pid_created, timeout=10):
-            console.print(f"[yellow]Stopped {job_id}.[/]")
-            return
-        # Then force it, along with any processes the job started.
-        procs.kill_tree(pid)
-        if _wait_for_exit(pid, pid_created, timeout=10):
-            console.print(f"[yellow]Killed {job_id} (it didn't exit within 10s).[/]")
-            return
-        raise OSError("process still running after SIGKILL")
-    except OSError as exc:
-        console.print(
-            f"[red]Marked {job_id} stopped, but couldn't end process {pid}: {exc}. "
-            f"End it manually with: kill -9 {pid}[/]"
-        )
+        outcome = actions.stop(job_id, accounts.cli_owner())
+    except actions.ActionRefused as exc:
+        console.print(f"[yellow]{escape(exc.message)}[/]")
+        return
+    if not outcome.ok:
+        console.print(f"[red]{escape(outcome.message)}[/]")
         raise SystemExit(1)
+    console.print(f"[yellow]{escape(outcome.message)}[/]")
 
 
 def _print_job_output(job: dict) -> bool:
@@ -210,14 +169,6 @@ def _print_job_output(job: dict) -> bool:
     return False
 
 
-def _wait_for_exit(pid: int, pid_created: Optional[float], timeout: float) -> bool:
-    deadline = time.time() + timeout
-    while procs.is_job_process(pid, pid_created):
-        if time.time() >= deadline:
-            return False
-        time.sleep(0.05)
-    return True
-
 @main.command()
 @click.argument("job_id")
 @click.option("--follow", "-f", is_flag=True, help="Stream live output (like tail -f)")
@@ -232,6 +183,10 @@ def tail(job_id: str, follow: bool):
 
     status = job["status"]
     log_path = job_log_path(job_id)
+
+    if status == "canceled":
+        console.print(f"[yellow]Job {job_id} was canceled before it started, so it has no output.[/]")
+        return
 
     if status in {"done", "failed", "stopped"}:
         _print_job_output(job)
@@ -252,7 +207,7 @@ def tail(job_id: str, follow: bool):
                 status = job["status"]
                 if status == "running":
                     break
-                if status in {"done", "failed", "stopped"}:
+                if status in {"done", "failed", "stopped", "canceled"}:
                     console.print(f"[yellow]Job {job_id} ended with status={status}.[/]")
                     return
         except KeyboardInterrupt:
@@ -294,17 +249,17 @@ def tail(job_id: str, follow: bool):
 @click.argument("job_id")
 @click.option("--no-wait", is_flag=True, help="Enqueue and exit without waiting")
 def retry(job_id: str, no_wait: bool):
-    """Retry a failed or stopped job (re-queues with same command, settings, and dependencies)"""
+    """Retry a failed, stopped or canceled job (re-queues with same command, settings, and dependencies)"""
     job = get_job(job_id)
     if not job:
         console.print("[red]Job not found.[/]")
         return
 
-    retryable = {"failed", "stopped"}
+    retryable = {"failed", "stopped", "canceled"}
     if job["status"] not in retryable:
         console.print(
             f"[yellow]Job {job_id} is not retryable (status={job['status']}). "
-            f"Only failed or stopped jobs can be retried.[/]"
+            f"Only failed, stopped or canceled jobs can be retried.[/]"
         )
         return
 
@@ -944,6 +899,8 @@ def logs(limit: int, only_failed: bool, only_passed: bool, only_blocked:bool, st
             status = "[bold red]failed[/]"
         elif raw_status == "blocked":
             status = "[bold yellow]blocked[/]"
+        elif raw_status in ("stopped", "canceled"):
+            status = f"[yellow]{raw_status}[/]"
         else:
             status = raw_status
         cmd = " ".join(job["command"])

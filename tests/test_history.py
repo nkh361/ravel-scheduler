@@ -160,7 +160,7 @@ def test_older_databases_get_each_jobs_submission(tmp_path):
     assert _lines(job_id) == [history.describe(store.list_job_events(job_id)[0])]
     assert _actions(job_id) == [("submitted", "maya")]
     assert re.fullmatch(f"Submitted ({CLOCK}|on .*)", _lines(earlier)[0])
-    assert store.get_meta("schema_version") == "10"
+    assert int(store.get_meta("schema_version")) >= 10
     store.connect().close()  # opening again doesn't add more
     assert len(store.list_job_events(job_id)) == 1
 

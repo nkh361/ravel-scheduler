@@ -154,7 +154,13 @@ def _post(client, path, body=None):
     return client.post(path, json={} if body is None else body, headers={"X-CSRF-Token": client.csrf})
 
 
-ALLOWED = 501  # passed the permission check, reached the "to be implemented" placeholder
+ALLOWED = "allowed"
+
+
+def _passed_permission_check(response):
+    """Allowed actions answer 200, or 409 when the job isn't in a state for them
+    (stopping a queued job, say); never 403."""
+    return response.status_code in (200, 409)
 
 
 @pytest.fixture
@@ -202,7 +208,7 @@ def test_start_endpoint_by_role(team, hello_recipe, username, body, status):
 def test_job_action_endpoints_by_role(team, username, job, allowed, action):
     response = _post(_client(username), f"/api/jobs/{team[job]}/{action}")
     if allowed:
-        assert response.status_code == ALLOWED
+        assert _passed_permission_check(response), response.get_json()
     else:
         assert response.status_code == 403
         expected = permissions.job_action_problem({"username": username, "role": "member"}, {"owner": job}, action)
@@ -212,8 +218,11 @@ def test_job_action_endpoints_by_role(team, username, job, allowed, action):
 @pytest.mark.parametrize("username, status", [("root", ALLOWED), ("priya", 403), ("maya", 403)])
 def test_restore_endpoint_is_admin_only(team, username, status):
     response = _post(_client(username), f"/api/jobs/{team[username]}/restore")
-    assert response.status_code == status
-    if status == 403:
+    if status == ALLOWED:
+        assert response.status_code == 409  # allowed, but the job isn't removed
+        assert response.get_json()["error"].endswith("isn't removed, so there's nothing to restore.")
+    else:
+        assert response.status_code == status
         assert response.get_json()["error"] == "Only an admin can restore jobs."
 
 
@@ -251,7 +260,7 @@ def test_single_user_install_can_do_everything():
     client = _client()
     assert _post(client, "/api/jobs", {"command": "echo hi"}).status_code == 201
     for action in JOB_ACTIONS:
-        assert _post(client, f"/api/jobs/{job}/{action}").status_code == ALLOWED
+        assert _passed_permission_check(_post(client, f"/api/jobs/{job}/{action}"))
 
 
 def test_network_mode_without_accounts_refuses():

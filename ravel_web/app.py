@@ -4,9 +4,9 @@ from typing import Optional
 from flask import Flask, jsonify, make_response, render_template, request
 import psutil
 
-from ravel import accounts, history, jobspec, permissions, recipes
+from ravel import accounts, actions, history, jobspec, permissions, recipes
 from ravel.daemon import daemon_running, start_daemon
-from ravel.store import add_job, count_jobs_by_status, get_job, list_jobs
+from ravel.store import add_job, count_jobs_by_status, get_job, list_jobs, purge_removed_jobs
 from ravel_web.auth import acting_actor, init_auth, job_owner
 
 
@@ -25,7 +25,7 @@ def create_app(require_sign_in: bool = False) -> Flask:
 
     @app.get("/api/summary")
     def summary():
-        statuses = ["queued", "running", "blocked", "failed", "done"]
+        statuses = ["queued", "running", "blocked", "failed", "done", "stopped", "canceled"]
         all_counts = count_jobs_by_status()
         counts = {status: all_counts.get(status, 0) for status in statuses}
         return jsonify(
@@ -75,9 +75,17 @@ def create_app(require_sign_in: bool = False) -> Flask:
 
     @app.get("/api/jobs")
     def jobs():
+        """Jobs, oldest first. Removed jobs are left out; admins can list only
+        those with ``?removed=1``, to restore one."""
         statuses = _parse_statuses(request.args.get("status"))
         limit = int(request.args.get("limit", "50"))
-        jobs = list_jobs(statuses)[:limit]
+        removed = request.args.get("removed") in ("1", "true", "yes")
+        if removed:
+            actor = acting_actor()
+            if not actor or actor.get("role") != accounts.ADMIN:
+                return _error("Only admins can see removed jobs.", 403)
+            purge_removed_jobs()
+        jobs = list_jobs(statuses, removed=removed)[:limit]
         return jsonify({"jobs": [_serialize_job(j) for j in jobs]})
 
     @app.get("/api/jobs/<job_id>/history")
@@ -107,24 +115,37 @@ def create_app(require_sign_in: bool = False) -> Flask:
 
     # --- Starting and changing jobs ---------------------------------------
     # Permissions (A4, #29) are checked here, on the server, before anything
-    # else. The job actions are TO BE IMPLEMENTED in B2 (#32); until then
-    # they answer 501.
+    # else; the work is in ravel/actions.py, shared with the command line.
 
     @app.post("/api/jobs")
     def start_job():
         """Start a job from a recipe, ``{"recipe": id, "fields": {...}}``, or
         (power users and admins) a typed command, ``{"command": "...", "gpus": 1,
-        "time_limit": "30m", "working_dir": "~/project"}``.
+        "time_limit": "30m", "working_dir": "~/project"}``. A form from the
+        rerun action carries ``"rerun_of": <job id>``, which links the two jobs
+        in their history and needs permission to rerun that job.
 
         201 with the queued job; 400 with ``errors``, one per field, in plain words.
         """
         body = request.get_json(silent=True)
         if not isinstance(body, dict):
             return _error("Send the job as JSON: a recipe with its fields, or a command.", 400)
+        body = dict(body)
+        rerun_of = body.pop("rerun_of", None)
         kind = permissions.COMMAND if "command" in body else permissions.RECIPE
         problem = permissions.start_problem(acting_actor(), kind)
         if problem:
             return _error(problem, 403)
+        if rerun_of is not None:
+            earlier = get_job(rerun_of) if isinstance(rerun_of, str) else None
+            if not earlier:
+                return jsonify({
+                    "error": "Fix this and try again.",
+                    "errors": [{"field": "rerun_of", "message": f"There's no job {rerun_of} to rerun. It may have been cleared."}],
+                }), 400
+            problem = permissions.job_action_problem(acting_actor(), earlier, permissions.RERUN)
+            if problem:
+                return _error(problem, 403)
         try:
             spec = jobspec.command_job(body) if kind == permissions.COMMAND else jobspec.recipe_job(body)
         except jobspec.JobSpecError as exc:
@@ -132,23 +153,59 @@ def create_app(require_sign_in: bool = False) -> Flask:
             summary = "Fix this and try again." if count == 1 else f"Fix these {count} things and try again."
             return jsonify({"error": summary, "errors": exc.errors}), 400
 
-        job_id = add_job(**spec, owner=job_owner())
+        actor = job_owner()
+        job_id = add_job(**spec, owner=actor, submit_detail={"rerun_of": rerun_of} if rerun_of else None)
+        if rerun_of:
+            history.record(rerun_of, history.RERUN, actor, new_job=job_id)
         _ensure_daemon()
         return jsonify({"job": _serialize_job(get_job(job_id)), "message": f"Job {job_id} is queued."}), 201
 
     @app.post("/api/jobs/<job_id>/<action>")
     def job_action(job_id: str, action: str):
+        """Stop, cancel, undo-cancel, remove or restore a job: 200 with the job
+        and a ``message``, or the reason it can't be done (403 not allowed,
+        404 no such job, 409 the job isn't in a state for it).
+
+        rerun changes nothing: it answers with the job's form, pre-filled, for
+        ``POST /api/jobs`` (see actions.rerun_form).
+        """
         if action not in permissions.JOB_ACTIONS:
             return _error(f"Jobs have no \"{action}\" action.", 404)
         job = get_job(job_id)
         if not job:
             return _error(f"There's no job {job_id}. It may have been cleared.", 404)
-        problem = permissions.job_action_problem(acting_actor(), job, action)
+        actor = acting_actor()
+        problem = permissions.job_action_problem(actor, job, action)
         if problem:
             return _error(problem, 403)
-        # TODO(B2, #32): stop (reusing `ravel stop`), cancel, undo-cancel,
-        # rerun (returns a pre-filled form), remove and restore.
-        return _to_be_implemented(f"The {action} action", "B2, #32")
+
+        if action == permissions.RERUN:
+            data = actions.rerun_form(job)
+            start = permissions.start_problem(actor, permissions.COMMAND if data["kind"] == "command" else permissions.RECIPE)
+            if start:
+                data["start_problem"] = start
+            return jsonify(data)
+
+        if action == permissions.RESTORE:
+            purge_removed_jobs()
+        do = {
+            permissions.STOP: lambda: actions.stop(job_id, job_owner(), wait=False),
+            permissions.CANCEL: lambda: actions.cancel(job_id, job_owner()),
+            permissions.UNDO_CANCEL: lambda: actions.undo_cancel(job_id, job_owner()),
+            permissions.REMOVE: lambda: actions.remove(job_id, job_owner()),
+            permissions.RESTORE: lambda: actions.restore(job_id, job_owner()),
+        }[action]
+        try:
+            outcome = do()
+        except actions.ActionRefused as exc:
+            return _error(exc.message, exc.status)
+        if action == permissions.UNDO_CANCEL:
+            _ensure_daemon()
+        data = {"job": _serialize_job(get_job(job_id)), "message": outcome.message, **outcome.extra}
+        if not outcome.ok:
+            data["error"] = outcome.message
+            return jsonify(data), 500
+        return jsonify(data)
 
     return app
 
@@ -161,11 +218,6 @@ def _ensure_daemon() -> None:
 
 def _error(message: str, status: int):
     return jsonify({"error": message}), status
-
-
-def _to_be_implemented(what: str, story: str):
-    """Placeholder answer for endpoints whose permission checks exist but whose work doesn't yet."""
-    return jsonify({"error": f"{what} is to be implemented ({story}).", "to_be_implemented": True}), 501
 
 
 def _account_page(state: str, link: Optional[dict] = None, error: Optional[str] = None):
@@ -203,6 +255,10 @@ def _serialize_job(job: dict) -> dict:
         "priority": job.get("priority", 0),
         "created_at": job.get("created_at"),
         "finished_at": job.get("finished_at"),
+        "canceled_at": job.get("canceled_at"),
+        "undo_until": actions.undo_until(job),
+        "removed_at": job.get("removed_at"),
+        "removed_by": job.get("removed_by"),
         "command": " ".join(job.get("command", [])),
     }
 
