@@ -1,0 +1,700 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="csrf-token" content="{{ csrf_token }}" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Start a job · Ravel</title>
+    <style>
+      :root {
+        --panel: #151a22;
+        --field: #0f141c;
+        --text: #e6e6e6;
+        --muted: #a0a7b4;
+        --accent: #45c0a5;
+        --warn: #f5c84b;
+        --fail: #f26b6b;
+        --line: #232a3a;
+        --edge: #2a3346;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        font-size: 16px;
+        line-height: 1.5;
+        background: radial-gradient(80% 60% at 10% 10%, #1b2230 0%, #0f1115 60%);
+        color: var(--text);
+        min-height: 100vh;
+      }
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px 20px;
+        align-items: center;
+        justify-content: space-between;
+        padding: 16px 24px;
+        border-bottom: 1px solid var(--line);
+      }
+      .brand { font-weight: 700; letter-spacing: 1px; color: var(--muted); }
+      nav { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+      nav a { color: var(--accent); }
+      nav .who { color: var(--muted); font-size: 14px; }
+      main { max-width: 760px; margin: 0 auto; padding: 24px; }
+      h1 { font-size: 26px; margin: 0 0 6px; }
+      .intro { color: var(--muted); margin: 0 0 20px; }
+      .panel {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 24px;
+        box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25);
+      }
+      [hidden] { display: none !important; }
+
+      /* Tabs */
+      [role="tablist"] { display: flex; gap: 6px; margin: 0 0 18px; border-bottom: 1px solid var(--line); }
+      [role="tab"] {
+        font: inherit;
+        color: var(--muted);
+        background: none;
+        border: 0;
+        border-bottom: 3px solid transparent;
+        padding: 10px 14px;
+        min-height: 44px;
+        cursor: pointer;
+      }
+      [role="tab"][aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+
+      /* Recipe picker */
+      fieldset { border: 0; padding: 0; margin: 0 0 8px; min-width: 0; }
+      legend { font-weight: 600; font-size: 18px; margin: 0 0 10px; padding: 0; }
+      .recipes { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+      .recipe {
+        position: relative;
+        display: block;
+        border: 1px solid var(--edge);
+        border-radius: 10px;
+        padding: 12px 14px 12px 42px;
+        cursor: pointer;
+        min-height: 44px;
+      }
+      .recipe input { position: absolute; left: 14px; top: 16px; width: 18px; height: 18px; accent-color: var(--accent); }
+      .recipe .name { display: block; font-weight: 600; }
+      .recipe .description { display: block; color: var(--muted); font-size: 14px; }
+      .recipe:has(input:checked) { border-color: var(--accent); background: rgba(69, 192, 165, 0.08); }
+      .recipe:has(input:focus-visible) { outline: 3px solid rgba(69, 192, 165, 0.5); outline-offset: 2px; }
+
+      /* Fields */
+      .field { margin: 18px 0 0; }
+      .field > label, .field .label { display: block; font-weight: 600; margin: 0 0 4px; }
+      .needed { color: var(--muted); font-weight: 400; font-size: 14px; }
+      .hint { display: block; color: var(--muted); font-size: 14px; margin: 0 0 6px; }
+      input[type="text"], select, textarea {
+        width: 100%;
+        font: inherit;
+        color: var(--text);
+        background: var(--field);
+        border: 1px solid var(--edge);
+        border-radius: 8px;
+        padding: 10px 12px;
+        min-height: 44px;
+      }
+      textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; min-height: 88px; resize: vertical; }
+      [aria-invalid="true"] { border-color: var(--fail); }
+      .field-error { color: var(--fail); font-size: 14px; margin: 6px 0 0; }
+      .field-error:empty { display: none; }
+      input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible,
+      summary:focus-visible, a:focus-visible, [role="tab"]:focus-visible {
+        outline: 3px solid rgba(69, 192, 165, 0.5);
+        outline-offset: 2px;
+      }
+
+      /* More options */
+      details { margin: 22px 0 0; border: 1px solid var(--edge); border-radius: 10px; padding: 0 14px; }
+      summary { cursor: pointer; padding: 12px 0; min-height: 44px; font-weight: 600; }
+      summary .defaults { color: var(--muted); font-weight: 400; }
+      .options { display: grid; gap: 0 16px; grid-template-columns: 1fr 1fr; padding: 0 0 16px; }
+      .options .field { margin-top: 10px; }
+
+      /* Summary and Run */
+      .summary {
+        margin: 22px 0 0;
+        padding: 12px 14px;
+        border-left: 3px solid var(--accent);
+        background: rgba(69, 192, 165, 0.06);
+        border-radius: 0 8px 8px 0;
+      }
+      .summary.waiting { border-left-color: var(--edge); background: none; color: var(--muted); }
+      .alert {
+        border: 1px solid var(--fail);
+        background: rgba(242, 107, 107, 0.08);
+        border-radius: 8px;
+        padding: 10px 12px;
+        margin: 16px 0 0;
+      }
+      .alert:empty { display: none; }
+      .notice { border: 1px solid var(--accent); background: rgba(69, 192, 165, 0.08); border-radius: 8px; padding: 10px 12px; margin: 0 0 18px; }
+      .notice:empty { display: none; }
+      .actions { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin: 18px 0 0; }
+      .primary {
+        font: inherit;
+        font-weight: 600;
+        color: #0f1115;
+        background: var(--accent);
+        border: 0;
+        border-radius: 8px;
+        padding: 12px 28px;
+        min-height: 44px;
+        cursor: pointer;
+      }
+      .primary[aria-busy="true"] { opacity: 0.7; cursor: progress; }
+      .secondary {
+        font: inherit;
+        color: var(--text);
+        background: none;
+        border: 1px solid var(--edge);
+        border-radius: 8px;
+        padding: 11px 20px;
+        min-height: 44px;
+        cursor: pointer;
+      }
+      a { color: var(--accent); }
+      .empty { color: var(--muted); }
+      code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; }
+      .done-mark { color: var(--accent); font-size: 40px; line-height: 1; margin: 0 0 6px; }
+
+      @media (max-width: 560px) {
+        header, main { padding: 14px; }
+        .panel { padding: 16px; }
+        .options { grid-template-columns: 1fr; }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <span class="brand">RAVEL</span>
+      <nav aria-label="Main">
+        <a href="/">Dashboard</a>
+        <a href="/new" aria-current="page">New job</a>
+        {% if actor %}<span class="who">Signed in as <strong>{{ actor.username }}</strong></span>{% endif %}
+      </nav>
+    </header>
+
+    <main>
+      <h1 id="page-title">Start a job</h1>
+      <p class="intro">Pick what to run and fill in its details. Nothing starts until you press Run.</p>
+
+      <div class="panel" id="form-panel">
+        <div class="notice" id="notice" role="status"></div>
+
+        <div role="tablist" aria-label="How to start the job" id="tabs" hidden>
+          <button type="button" role="tab" id="tab-recipe" aria-controls="pane-recipe" aria-selected="true">From a recipe</button>
+          <button type="button" role="tab" id="tab-command" aria-controls="pane-command" aria-selected="false" tabindex="-1">Command</button>
+        </div>
+
+        <form id="job-form" novalidate>
+          <section id="pane-recipe" role="tabpanel" aria-labelledby="tab-recipe">
+            <fieldset>
+              <legend>What do you want to run?</legend>
+              <div class="recipes" id="recipes"><p class="empty">Loading recipes…</p></div>
+              <p class="field-error" id="err-recipe"></p>
+            </fieldset>
+            <div id="recipe-fields"></div>
+          </section>
+
+          <section id="pane-command" role="tabpanel" aria-labelledby="tab-command" hidden>
+            <div class="field">
+              <label for="in-command">Command</label>
+              <span class="hint" id="hint-command">One command, like <code>python3 train.py --epochs 5</code>. It runs without a shell, so pipes (<code>|</code>) and redirects (<code>&gt;</code>) aren't available.</span>
+              <textarea id="in-command" name="command" aria-describedby="hint-command err-command" spellcheck="false" autocapitalize="off"></textarea>
+              <p class="field-error" id="err-command"></p>
+            </div>
+            <div class="field">
+              <label for="in-working_dir">Working folder</label>
+              <span class="hint" id="hint-working_dir">Where the command runs, like <code>~/project</code>.</span>
+              <input type="text" id="in-working_dir" name="working_dir" value="~" aria-describedby="hint-working_dir err-working_dir" spellcheck="false" autocapitalize="off" />
+              <p class="field-error" id="err-working_dir"></p>
+            </div>
+          </section>
+
+          <details id="more">
+            <summary>More options <span class="defaults" id="more-defaults"></span></summary>
+            <div class="options">
+              <div class="field">
+                <label for="in-gpus">GPUs</label>
+                <span class="hint" id="hint-gpus">0 if it doesn't need a GPU.</span>
+                <input type="text" inputmode="numeric" id="in-gpus" name="gpus" aria-describedby="hint-gpus err-gpus" />
+                <p class="field-error" id="err-gpus"></p>
+              </div>
+              <div class="field">
+                <label for="in-time_limit">Time limit</label>
+                <span class="hint" id="hint-time_limit">Like 30m, 2h or 1h 30m. Empty for no limit.</span>
+                <input type="text" id="in-time_limit" name="time_limit" aria-describedby="hint-time_limit err-time_limit" spellcheck="false" autocapitalize="off" />
+                <p class="field-error" id="err-time_limit"></p>
+              </div>
+              <div class="field">
+                <label for="in-retries">Retries</label>
+                <span class="hint" id="hint-retries">How many times to try again if it fails.</span>
+                <input type="text" inputmode="numeric" id="in-retries" name="retries" value="0" aria-describedby="hint-retries err-retries" />
+                <p class="field-error" id="err-retries"></p>
+              </div>
+              <div class="field">
+                <label for="in-priority">Priority</label>
+                <span class="hint" id="hint-priority">Higher runs first; 0 is normal.</span>
+                <input type="text" inputmode="numeric" id="in-priority" name="priority" value="0" aria-describedby="hint-priority err-priority" />
+                <p class="field-error" id="err-priority"></p>
+              </div>
+            </div>
+          </details>
+
+          <div class="alert" id="general-errors" role="alert" tabindex="-1"></div>
+          <p class="summary waiting" id="summary" aria-live="polite">Pick a recipe to see what will happen.</p>
+          <div class="actions">
+            <button type="submit" class="primary" id="run">Run</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="panel" id="done-panel" hidden tabindex="-1" aria-labelledby="done-title">
+        <p class="done-mark" aria-hidden="true">✓</p>
+        <h2 id="done-title"></h2>
+        <p id="done-summary"></p>
+        <div class="actions">
+          <!-- TODO(C2, #36): link to the new job's own page once it exists. -->
+          <a href="/">See it on the dashboard</a>
+          <button type="button" class="secondary" id="again">Start another job</button>
+        </div>
+      </div>
+    </main>
+
+    <script>
+      const SETTINGS = {{ settings | tojson }};
+      const OPTIONS = ["gpus", "time_limit", "retries", "priority"];
+      const CHECK_DELAY_MS = 300;
+
+      const state = {
+        kind: "recipe",
+        recipes: {},
+        recipe: null,
+        touched: new Set(),
+        showAll: false,
+        rerunOf: null,
+        checkSeq: 0,
+        timer: null,
+      };
+
+      const $ = (id) => document.getElementById(id);
+      const csrf = () => document.querySelector('meta[name="csrf-token"]').content;
+
+      function el(tag, attrs = {}, text) {
+        const node = document.createElement(tag);
+        for (const [key, value] of Object.entries(attrs)) {
+          if (value === false || value === null || value === undefined) continue;
+          node.setAttribute(key, value === true ? "" : value);
+        }
+        if (text !== undefined) node.textContent = text; // never innerHTML: recipes are written by others
+        return node;
+      }
+
+      function fmtLimit(seconds) {
+        if (!seconds) return "";
+        const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60), s = seconds % 60;
+        return [h && `${h}h`, m && `${m}m`, s && `${s}s`].filter(Boolean).join(" ");
+      }
+
+      async function api(method, url, body) {
+        const response = await fetch(url, {
+          method,
+          credentials: "same-origin",
+          headers: body === undefined ? {} : { "Content-Type": "application/json", "X-CSRF-Token": csrf() },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        });
+        if (response.status === 401) {
+          window.location = "/login?next=" + encodeURIComponent(window.location.pathname + window.location.search);
+          throw new Error("signed out");
+        }
+        let data = {};
+        try { data = await response.json(); } catch (e) { /* empty body */ }
+        return { status: response.status, data };
+      }
+
+      // --- Tabs ------------------------------------------------------------
+
+      function setKind(kind, focus) {
+        state.kind = kind;
+        for (const name of ["recipe", "command"]) {
+          const tab = $(`tab-${name}`);
+          const selected = name === kind;
+          tab.setAttribute("aria-selected", String(selected));
+          tab.tabIndex = selected ? 0 : -1;
+          $(`pane-${name}`).hidden = !selected;
+        }
+        if (focus) $(`tab-${kind}`).focus();
+        if (kind === "command") setOptionDefaults(SETTINGS.default_gpus, SETTINGS.default_time_limit);
+        else if (state.recipe) setOptionDefaults(state.recipe.gpus, state.recipe.time_limit || SETTINGS.default_time_limit);
+        resetErrors();
+        scheduleCheck(0);
+      }
+
+      function setUpTabs() {
+        if (!SETTINGS.can_type_commands) return;
+        $("tabs").hidden = false;
+        for (const name of ["recipe", "command"]) {
+          $(`tab-${name}`).addEventListener("click", () => setKind(name, false));
+        }
+        $("tabs").addEventListener("keydown", (event) => {
+          const order = ["recipe", "command"];
+          let index = order.indexOf(state.kind);
+          if (event.key === "ArrowRight") index = (index + 1) % order.length;
+          else if (event.key === "ArrowLeft") index = (index + order.length - 1) % order.length;
+          else if (event.key === "Home") index = 0;
+          else if (event.key === "End") index = order.length - 1;
+          else return;
+          event.preventDefault();
+          setKind(order[index], true);
+        });
+      }
+
+      // --- Recipes ---------------------------------------------------------
+
+      async function loadRecipes() {
+        const { data } = await api("GET", "/api/recipes");
+        const list = $("recipes");
+        list.replaceChildren();
+        for (const recipe of data.recipes || []) state.recipes[recipe.id] = recipe;
+        const recipes = Object.values(state.recipes);
+        if (!recipes.length) {
+          const message = el("p", { class: "empty" });
+          message.textContent = "There are no recipes yet. ";
+          if (SETTINGS.is_admin && data.directory) {
+            message.append("Add recipe files to ", el("code", {}, data.directory), ", then reload this page.");
+          } else {
+            message.append("Ask your admin to add some.");
+          }
+          if (SETTINGS.can_type_commands) message.append(" You can also use the Command tab.");
+          list.append(message);
+          $("summary").textContent = "There's nothing to run from a recipe yet.";
+          return;
+        }
+        recipes.forEach((recipe) => {
+          const id = `recipe-${recipe.id}`;
+          const label = el("label", { class: "recipe", for: id });
+          const input = el("input", { type: "radio", name: "recipe", id, value: recipe.id });
+          input.addEventListener("change", () => chooseRecipe(recipe.id));
+          label.append(input, el("span", { class: "name" }, recipe.name));
+          if (recipe.description) label.append(el("span", { class: "description" }, recipe.description));
+          list.append(label);
+        });
+      }
+
+      function chooseRecipe(id, values) {
+        const recipe = state.recipes[id];
+        state.recipe = recipe;
+        const radio = $(`recipe-${id}`);
+        if (radio) radio.checked = true;
+        state.touched.clear();
+        state.showAll = false;
+        renderRecipeFields(recipe, values || {});
+        setOptionDefaults(recipe.gpus, recipe.time_limit || SETTINGS.default_time_limit);
+        resetErrors();
+        scheduleCheck(0);
+      }
+
+      function renderRecipeFields(recipe, values) {
+        const box = $("recipe-fields");
+        box.replaceChildren();
+        if (!recipe.fields.length) {
+          box.append(el("p", { class: "hint" }, "This recipe has nothing to fill in."));
+          return;
+        }
+        for (const field of recipe.fields) {
+          const id = `in-f-${field.name}`;
+          const wrap = el("div", { class: "field" });
+          const label = el("label", { for: id }, field.label);
+          if (field.required) label.append(" ", el("span", { class: "needed" }, "(needed)"));
+          wrap.append(label);
+          const hintText = [field.help, rangeHint(field)].filter(Boolean).join(" ");
+          const describedBy = [];
+          if (hintText) {
+            wrap.append(el("span", { class: "hint", id: `hint-f-${field.name}` }, hintText));
+            describedBy.push(`hint-f-${field.name}`);
+          }
+          describedBy.push(`err-f-${field.name}`);
+          const start = field.name in values ? values[field.name] : field.default;
+          let input;
+          if (field.type === "choice") {
+            input = el("select", { id, name: field.name, "aria-describedby": describedBy.join(" ") });
+            if (start === undefined || start === null) input.append(el("option", { value: "" }, "Choose…"));
+            for (const choice of field.choices) {
+              input.append(el("option", { value: String(choice), selected: String(choice) === String(start) }, String(choice)));
+            }
+          } else {
+            const numeric = field.type === "number";
+            input = el("input", {
+              type: "text",
+              id,
+              name: field.name,
+              inputmode: numeric ? (field.whole ? "numeric" : "decimal") : null,
+              maxlength: field.type === "text" ? field.max_length : null,
+              spellcheck: "false",
+              autocapitalize: "off",
+              "aria-describedby": describedBy.join(" "),
+            });
+            input.value = start === undefined || start === null ? "" : String(start);
+          }
+          input.dataset.field = field.name;
+          watch(input, field.name);
+          wrap.append(input, el("p", { class: "field-error", id: `err-f-${field.name}` }));
+          box.append(wrap);
+        }
+      }
+
+      function rangeHint(field) {
+        const n = (v) => Number(v).toLocaleString();
+        if (field.type === "number") {
+          const kind = field.whole ? "A whole number" : "A number";
+          if (field.min !== null && field.max !== null) return `${kind} from ${n(field.min)} to ${n(field.max)}.`;
+          if (field.min !== null) return `${kind}, ${n(field.min)} or more.`;
+          if (field.max !== null) return `${kind}, up to ${n(field.max)}.`;
+          return `${kind}.`;
+        }
+        if (field.type === "folder" && field.within.length) {
+          return `A folder inside ${field.within.join(" or ")}.`;
+        }
+        return "";
+      }
+
+      // --- More options ----------------------------------------------------
+
+      function setOptionDefaults(gpus, timeLimit) {
+        $("in-gpus").value = String(gpus);
+        $("in-time_limit").value = fmtLimit(timeLimit);
+        updateMoreDefaults();
+      }
+
+      function updateMoreDefaults() {
+        const gpus = $("in-gpus").value.trim();
+        const limit = $("in-time_limit").value.trim();
+        const retries = $("in-retries").value.trim();
+        const priority = $("in-priority").value.trim();
+        const parts = [
+          gpus === "0" ? "no GPU" : `${gpus || "?"} GPU${gpus === "1" ? "" : "s"}`,
+          limit ? `stops after ${limit}` : "no time limit",
+          !retries || retries === "0" ? "no retries" : `${retries} ${retries === "1" ? "retry" : "retries"}`,
+        ];
+        if (priority && priority !== "0") parts.push(`priority ${priority}`);
+        $("more-defaults").textContent = `(${parts.join(", ")})`;
+      }
+
+      function setUpOptions() {
+        if (SETTINGS.max_priority !== null) {
+          $("hint-priority").textContent = `Higher runs first; 0 is normal. You can choose up to ${SETTINGS.max_priority}.`;
+        }
+        for (const name of OPTIONS) {
+          watch($(`in-${name}`), name);
+          $(`in-${name}`).addEventListener("input", updateMoreDefaults);
+        }
+        watch($("in-command"), "command");
+        watch($("in-working_dir"), "working_dir");
+        setOptionDefaults(SETTINGS.default_gpus, SETTINGS.default_time_limit);
+      }
+
+      // --- Checking as you type ----------------------------------------------
+
+      function watch(input, name) {
+        input.addEventListener("input", () => { state.touched.add(name); scheduleCheck(); });
+        input.addEventListener("change", () => { state.touched.add(name); scheduleCheck(0); });
+        input.addEventListener("blur", () => { if (input.value !== "") state.touched.add(name); scheduleCheck(0); });
+      }
+
+      function body() {
+        const options = {};
+        for (const name of OPTIONS) options[name] = $(`in-${name}`).value.trim();
+        let data;
+        if (state.kind === "command") {
+          data = { command: $("in-command").value, working_dir: $("in-working_dir").value.trim(), ...options };
+        } else {
+          const fields = {};
+          for (const input of $("recipe-fields").querySelectorAll("[data-field]")) fields[input.dataset.field] = input.value;
+          data = { recipe: state.recipe ? state.recipe.id : "", fields, ...options };
+        }
+        if (state.rerunOf) data.rerun_of = state.rerunOf;
+        return data;
+      }
+
+      function scheduleCheck(delay = CHECK_DELAY_MS) {
+        clearTimeout(state.timer);
+        state.timer = setTimeout(check, delay);
+      }
+
+      async function check() {
+        if (state.kind === "recipe" && !state.recipe) return;
+        const seq = ++state.checkSeq;
+        const { status, data } = await api("POST", "/api/jobs/check", body());
+        if (seq !== state.checkSeq) return; // a newer check is on its way
+        if (status !== 200) {
+          showErrors([], data.error || "ravel couldn't check this job. Try again in a moment.");
+          setSummary(null);
+          return;
+        }
+        showErrors(data.errors, null);
+        setSummary(data.ok ? data.summary : null, data.errors);
+      }
+
+      function setSummary(text, errors) {
+        const box = $("summary");
+        if (text) {
+          box.classList.remove("waiting");
+          box.textContent = text;
+          return;
+        }
+        box.classList.add("waiting");
+        const hidden = (errors || []).filter((e) => !visible(e.field)).length;
+        box.textContent = hidden && !(errors || []).some((e) => visible(e.field))
+          ? "Fill in the fields marked (needed) to see what will happen."
+          : "Fix what's marked to see what will happen.";
+      }
+
+      // Errors are shown once a field has been touched, or after Run: no red
+      // boxes before you've had a chance to type.
+      function visible(field) {
+        return state.showAll || state.touched.has(field);
+      }
+
+      function errorTarget(field) {
+        if (state.kind === "recipe" && state.recipe && state.recipe.fields.some((f) => f.name === field)) {
+          return { error: $(`err-f-${field}`), input: $(`in-f-${field}`) };
+        }
+        if ([...OPTIONS, "command", "working_dir", "recipe"].includes(field)) {
+          return { error: $(`err-${field}`), input: $(`in-${field}`) };
+        }
+        return null;
+      }
+
+      function resetErrors() {
+        for (const node of document.querySelectorAll(".field-error")) node.textContent = "";
+        for (const node of document.querySelectorAll("[aria-invalid]")) node.removeAttribute("aria-invalid");
+        $("general-errors").replaceChildren();
+      }
+
+      function showErrors(errors, general) {
+        resetErrors();
+        const leftover = [];
+        let firstInvalid = null;
+        for (const error of errors) {
+          const target = errorTarget(error.field);
+          if (!target || !target.error) { leftover.push(error.message); continue; }
+          if (!visible(error.field)) continue;
+          target.error.textContent = error.message;
+          if (target.input) {
+            target.input.setAttribute("aria-invalid", "true");
+            firstInvalid = firstInvalid || target.input;
+          }
+          if (OPTIONS.includes(error.field)) $("more").open = true;
+        }
+        if (general) leftover.unshift(general);
+        if (leftover.length) {
+          const list = el("ul");
+          leftover.forEach((m) => list.append(el("li", {}, m)));
+          $("general-errors").append(list);
+        }
+        return firstInvalid;
+      }
+
+      // --- Run -------------------------------------------------------------
+
+      async function run(event) {
+        event.preventDefault();
+        if (state.kind === "recipe" && !state.recipe) {
+          state.showAll = true;
+          $("err-recipe").textContent = "Choose a recipe first.";
+          const first = document.querySelector('input[name="recipe"]');
+          if (first) first.focus();
+          return;
+        }
+        state.showAll = true;
+        const button = $("run");
+        button.setAttribute("aria-busy", "true");
+        button.textContent = "Starting…";
+        try {
+          const { status, data } = await api("POST", "/api/jobs", body());
+          if (status === 201) return finished(data);
+          const first = showErrors(data.errors || [], data.errors ? null : data.error);
+          setSummary(null, data.errors);
+          if (first) first.focus();
+          else $("general-errors").focus();
+        } catch (e) {
+          if (e.message !== "signed out") showErrors([], "ravel couldn't be reached. Check your connection and press Run again.");
+        } finally {
+          button.removeAttribute("aria-busy");
+          button.textContent = "Run";
+        }
+      }
+
+      function finished(data) {
+        $("form-panel").hidden = true;
+        $("done-title").textContent = data.message;
+        $("done-summary").textContent = data.summary || "";
+        $("done-panel").hidden = false;
+        $("done-panel").focus();
+      }
+
+      function startAnother() {
+        state.rerunOf = null;
+        state.showAll = false;
+        state.touched.clear();
+        $("notice").textContent = "";
+        $("done-panel").hidden = true;
+        $("form-panel").hidden = false;
+        if (state.kind === "recipe" && state.recipe) chooseRecipe(state.recipe.id);
+        else scheduleCheck(0);
+        (document.querySelector('input[name="recipe"]:checked') || $("in-command")).focus();
+      }
+
+      // --- Rerun: fill the form from an earlier job ----------------------------
+
+      async function loadRerun(jobId) {
+        const { status, data } = await api("POST", `/api/jobs/${encodeURIComponent(jobId)}/rerun`, {});
+        if (status !== 200) {
+          $("notice").textContent = data.error || `Job ${jobId} couldn't be loaded, so the form starts empty.`;
+          return;
+        }
+        $("page-title").textContent = "Run a job again";
+        $("notice").textContent = data.message;
+        if (data.start_problem) {
+          showErrors([], data.start_problem);
+          return;
+        }
+        const form = data.form;
+        state.rerunOf = form.rerun_of;
+        if (data.kind === "command") {
+          setKind("command", false);
+          $("in-command").value = form.command;
+          $("in-working_dir").value = form.working_dir;
+        } else if (state.recipes[form.recipe]) {
+          chooseRecipe(form.recipe, form.fields);
+        } else {
+          showErrors([], `The ${form.recipe} recipe isn't available any more. Pick another one.`);
+        }
+        for (const name of OPTIONS) $(`in-${name}`).value = form[name] === undefined ? "" : String(form[name]);
+        updateMoreDefaults();
+        for (const error of data.errors) state.touched.add(error.field);
+        scheduleCheck(0);
+      }
+
+      // --- Start ------------------------------------------------------------
+
+      async function start() {
+        setUpTabs();
+        setUpOptions();
+        $("job-form").addEventListener("submit", run);
+        $("again").addEventListener("click", startAnother);
+        await loadRecipes();
+        if (SETTINGS.rerun) await loadRerun(SETTINGS.rerun);
+      }
+      start();
+    </script>
+  </body>
+</html>

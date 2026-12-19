@@ -5,6 +5,7 @@ server; hiding a button in the page is only a convenience. The rules:
 
 - Anyone signed in can start a job from a recipe.
 - Power users and admins can also start a job from a command they type.
+- Members can give a job a priority up to 5; power users and admins, any.
 - The owner of a job can stop, cancel, undo a cancel, rerun or remove it.
 - Admins can do all of that to any job, and they alone can restore a
   removed job.
@@ -57,6 +58,10 @@ _NO_ACCOUNT_REASONS = {
 }
 
 
+# Members may move their own jobs up the queue a little, not past everyone.
+MEMBER_MAX_PRIORITY = 5
+
+
 class PermissionDenied(Exception):
     """An actor may not do something. The message says why, in plain words."""
 
@@ -70,6 +75,19 @@ def start_problem(actor: Optional[Dict], kind: str) -> Optional[str]:
         return problem
     if kind == COMMAND and actor["role"] == accounts.MEMBER:
         return COMMAND_REFUSED_MESSAGE
+    return None
+
+
+def priority_problem(actor: Optional[Dict], priority: int) -> Optional[str]:
+    """Why ``actor`` may not give a job this priority, or None if they may."""
+    problem = _actor_problem(actor)
+    if problem:
+        return problem
+    if actor["role"] == accounts.MEMBER and priority > MEMBER_MAX_PRIORITY:
+        return (
+            f"Members can set priority up to {MEMBER_MAX_PRIORITY}. "
+            "Ask a power user or admin if this job needs to go sooner."
+        )
     return None
 
 

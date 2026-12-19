@@ -91,6 +91,8 @@ The web UI is open to anyone on this computer while it listens only on `127.0.0.
 
 Anyone with a shell on this machine can run these commands, so they're meant for a trusted team.
 
+Starting a job from the web UI: **New job** shows the recipes, each with its description. Pick one, fill in its fields and press **Run**. Each field is checked as you type, with a message under it saying how to fix it, and a sentence above Run says what will happen ("Runs Feature pipeline on 1 GPU and stops it after 24 hours if it's still running."). **More options** has GPUs, the time limit (24 hours unless the recipe sets one; empty for no limit), retries and priority; members can choose a priority up to 5. Power users and admins also get a **Command** tab.
+
 Members and power users can only stop, cancel or rerun their own jobs; admins can manage anyone's. The web UI checks this on the server and says who can do it when it refuses. The command line isn't limited this way, since anyone with a shell on the machine can already stop anything it runs.
 
 Every job shows who started it: `ravel logs`, `ravel queue`, the dashboard and the web UI all list its owner. Jobs you start from the command line belong to the ravel account with the same name as your login on this machine (`cli` if there isn't one), so it helps to invite teammates under their usual login names. Jobs from before owners were recorded show as `earlier jobs`.

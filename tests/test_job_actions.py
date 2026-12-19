@@ -382,7 +382,10 @@ def test_rerun_returns_the_recipe_form_and_queues_nothing(team):
     assert response.status_code == 200
     data = response.get_json()
     assert data["kind"] == "recipe"
-    assert data["form"] == {"recipe": "greet", "fields": {"who": "maya", "times": 3}, "rerun_of": job_id}
+    assert data["form"] == {
+        "recipe": "greet", "fields": {"who": "maya", "times": 3},
+        "gpus": 0, "time_limit": "5m", "retries": 0, "priority": 0, "rerun_of": job_id,
+    }
     assert data["errors"] == []
     assert "start_problem" not in data
     assert data["message"] == f"Here's job {job_id} again. Change anything you like, then run it."
@@ -429,6 +432,8 @@ def test_rerun_form_for_a_typed_command(team, _state):
         "command": "python3 train.py --name 'my run'",
         "gpus": 2,
         "time_limit": "1h 30m",
+        "retries": 0,
+        "priority": 0,
         "working_dir": str(_state),
         "rerun_of": job_id,
     }

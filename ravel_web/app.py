@@ -24,6 +24,23 @@ def create_app(require_sign_in: bool = False) -> Flask:
     def index():
         return render_template("index.html")
 
+    @app.get("/new")
+    def new_job():
+        """The new-job form. ``?rerun=<job id>`` fills it in from that job."""
+        actor = acting_actor()
+        role = (actor or {}).get("role")
+        return render_template(
+            "new_job.html",
+            settings={
+                "can_type_commands": not permissions.start_problem(actor, permissions.COMMAND),
+                "max_priority": permissions.MEMBER_MAX_PRIORITY if role == accounts.MEMBER else None,
+                "default_gpus": 1,
+                "default_time_limit": jobspec.DEFAULT_TIME_LIMIT,
+                "is_admin": role == accounts.ADMIN,
+                "rerun": request.args.get("rerun") or None,
+            },
+        )
+
     @app.get("/api/summary")
     def summary():
         statuses = ["queued", "running", "blocked", "failed", "done", "stopped", "canceled"]
@@ -169,45 +186,44 @@ def create_app(require_sign_in: bool = False) -> Flask:
     @app.post("/api/jobs")
     def start_job():
         """Start a job from a recipe, ``{"recipe": id, "fields": {...}}``, or
-        (power users and admins) a typed command, ``{"command": "...", "gpus": 1,
-        "time_limit": "30m", "working_dir": "~/project"}``. A form from the
-        rerun action carries ``"rerun_of": <job id>``, which links the two jobs
-        in their history and needs permission to rerun that job.
+        (power users and admins) a typed command, ``{"command": "...",
+        "working_dir": "~/project"}``. Both take ``gpus``, ``time_limit``,
+        ``retries`` and ``priority`` (members up to 5). A form from the rerun
+        action carries ``"rerun_of": <job id>``, which links the two jobs in
+        their history and needs permission to rerun that job.
 
-        201 with the queued job; 400 with ``errors``, one per field, in plain words.
+        201 with the queued job and its summary; 400 with ``errors``, one per
+        field, in plain words.
         """
-        body = request.get_json(silent=True)
-        if not isinstance(body, dict):
-            return _error("Send the job as JSON: a recipe with its fields, or a command.", 400)
-        body = dict(body)
-        rerun_of = body.pop("rerun_of", None)
-        kind = permissions.COMMAND if "command" in body else permissions.RECIPE
-        problem = permissions.start_problem(acting_actor(), kind)
-        if problem:
-            return _error(problem, 403)
-        if rerun_of is not None:
-            earlier = get_job(rerun_of) if isinstance(rerun_of, str) else None
-            if not earlier:
-                return jsonify({
-                    "error": "Fix this and try again.",
-                    "errors": [{"field": "rerun_of", "message": f"There's no job {rerun_of} to rerun. It may have been cleared."}],
-                }), 400
-            problem = permissions.job_action_problem(acting_actor(), earlier, permissions.RERUN)
-            if problem:
-                return _error(problem, 403)
-        try:
-            spec = jobspec.command_job(body) if kind == permissions.COMMAND else jobspec.recipe_job(body)
-        except jobspec.JobSpecError as exc:
-            count = len(exc.errors)
+        prepared = _prepare_start(request.get_json(silent=True))
+        if prepared.refusal:
+            return prepared.refusal
+        if prepared.errors:
+            count = len(prepared.errors)
             summary = "Fix this and try again." if count == 1 else f"Fix these {count} things and try again."
-            return jsonify({"error": summary, "errors": exc.errors}), 400
+            return jsonify({"error": summary, "errors": prepared.errors}), 400
 
         actor = job_owner()
-        job_id = add_job(**spec, owner=actor, submit_detail={"rerun_of": rerun_of} if rerun_of else None)
+        rerun_of = prepared.rerun_of
+        job_id = add_job(**prepared.spec, owner=actor, submit_detail={"rerun_of": rerun_of} if rerun_of else None)
         if rerun_of:
             history.record(rerun_of, history.RERUN, actor, new_job=job_id)
         _ensure_daemon()
-        return jsonify({"job": _serialize_job(get_job(job_id)), "message": f"Job {job_id} is queued."}), 201
+        return jsonify({
+            "job": _serialize_job(get_job(job_id)),
+            "summary": prepared.summary,
+            "message": f"Job {job_id} is queued.",
+        }), 201
+
+    @app.post("/api/jobs/check")
+    def check_job():
+        """What ``POST /api/jobs`` would say about this body, without queueing
+        anything: ``{"ok", "errors", "summary"}``. The new-job form calls it as
+        you type, so it shows the same messages Run would."""
+        prepared = _prepare_start(request.get_json(silent=True))
+        if prepared.refusal:
+            return prepared.refusal
+        return jsonify({"ok": not prepared.errors, "errors": prepared.errors, "summary": prepared.summary})
 
     @app.post("/api/jobs/<job_id>/<action>")
     def job_action(job_id: str, action: str):
@@ -257,6 +273,62 @@ def create_app(require_sign_in: bool = False) -> Flask:
         return jsonify(data)
 
     return app
+
+
+class _Prepared:
+    """A start request, checked: a ``refusal`` response, or ``errors`` (per
+    field), or the ``spec`` for add_job with its ``summary``."""
+
+    def __init__(self, refusal=None, errors=None, spec=None, summary=None, rerun_of=None):
+        self.refusal = refusal
+        self.errors = errors or []
+        self.spec = spec
+        self.summary = summary
+        self.rerun_of = rerun_of
+
+
+def _prepare_start(body) -> _Prepared:
+    """Everything POST /api/jobs checks before queueing, in order: the body's
+    shape, permission to start this kind of job, the rerun link, then every
+    field (including the priority this actor may set)."""
+    if not isinstance(body, dict):
+        return _Prepared(refusal=_error("Send the job as JSON: a recipe with its fields, or a command.", 400))
+    body = dict(body)
+    rerun_of = body.pop("rerun_of", None)
+    actor = acting_actor()
+    kind = permissions.COMMAND if "command" in body else permissions.RECIPE
+    problem = permissions.start_problem(actor, kind)
+    if problem:
+        return _Prepared(refusal=_error(problem, 403))
+    if rerun_of is not None:
+        earlier = get_job(rerun_of) if isinstance(rerun_of, str) else None
+        if not earlier:
+            message = f"There's no job {rerun_of} to rerun. It may have been cleared."
+            return _Prepared(errors=[{"field": "rerun_of", "message": message}])
+        problem = permissions.job_action_problem(actor, earlier, permissions.RERUN)
+        if problem:
+            return _Prepared(refusal=_error(problem, 403))
+
+    errors, spec, recipe_name = [], None, None
+    try:
+        if kind == permissions.COMMAND:
+            spec = jobspec.command_job(body)
+        else:
+            book = recipes.load_recipes()
+            spec = jobspec.recipe_job(body, book)
+            recipe_name = book.get(spec["recipe"]).name
+    except jobspec.JobSpecError as exc:
+        errors = list(exc.errors)
+    try:
+        priority = jobspec.check_priority(body.get(jobspec.PRIORITY, 0))
+    except ValueError:
+        priority = None  # already among the errors
+    problem = permissions.priority_problem(actor, priority) if priority is not None else None
+    if problem:
+        errors.append({"field": jobspec.PRIORITY, "message": problem})
+    if errors:
+        return _Prepared(errors=errors, rerun_of=rerun_of)
+    return _Prepared(spec=spec, summary=jobspec.summarize(spec, recipe_name), rerun_of=rerun_of)
 
 
 def _ensure_daemon() -> None:
