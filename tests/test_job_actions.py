@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 import pytest
 from click.testing import CliRunner
 
-from ravel import accounts, actions, procs, store
+from ravel import accounts, actions, cmdline, procs, store
 from ravel.cli import main as cli_main
 from ravel.daemon import run_once
 
@@ -429,7 +429,7 @@ def test_rerun_form_for_a_typed_command(team, _state):
 
     assert data["kind"] == "command"
     assert data["form"] == {
-        "command": "python3 train.py --name 'my run'",
+        "command": cmdline.join(["python3", "train.py", "--name", "my run"]),
         "gpus": 2,
         "time_limit": "1h 30m",
         "retries": 0,

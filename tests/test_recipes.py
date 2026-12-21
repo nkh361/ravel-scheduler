@@ -11,6 +11,9 @@ from ravel.recipes import RecipeError
 
 PASSWORD = "correct horse battery"
 HOME = os.path.expanduser("~")
+# A full path needs a drive on Windows.
+DATA = "C:/data" if os.name == "nt" else "/data"
+ETC = "C:/etc" if os.name == "nt" else "/etc"
 
 FULL = """
 name: Feature pipeline
@@ -37,9 +40,9 @@ fields:
     max_length: 40
   out:
     type: folder
-    within: [~/results, /data]
+    within: [~/results, DATA_DIR]
     default: ~/results/features
-"""
+""".replace("DATA_DIR", DATA)
 
 
 @pytest.fixture(autouse=True)
@@ -88,7 +91,7 @@ def test_full_recipe_parses():
     assert rows.label == "Rows" and rows.help == "How many records to generate."
     assert mode.choices == ("fast", "full") and mode.default == "fast"
     assert tag.label == "Run name" and tag.required and tag.max_length == 40
-    assert out.within == (os.path.join(HOME, "results"), "/data")
+    assert out.within == (os.path.join(HOME, "results"), os.path.normpath(DATA))
     assert out.default == os.path.join(HOME, "results", "features")
     assert not rows.required
 
@@ -207,9 +210,9 @@ def _field_problem(spec, command="echo {f}"):
         ("{type: folder}", "needs within"),
         ("{type: folder, within: []}", "needs within"),
         ("{type: folder, within: [data]}", "must be a full path"),
-        ("{type: folder, within: [/data], default: /etc}", "isn't inside any folder in within"),
-        ("{type: folder, within: [/data], default: /data/../etc}", "isn't inside any folder in within"),
-        ("{type: folder, within: [/data], default: /database}", "isn't inside any folder in within"),
+        (f"{{type: folder, within: [{DATA}], default: {ETC}}}", "isn't inside any folder in within"),
+        (f"{{type: folder, within: [{DATA}], default: {DATA}/../etc}}", "isn't inside any folder in within"),
+        (f"{{type: folder, within: [{DATA}], default: {DATA}base}}", "isn't inside any folder in within"),
     ],
 )
 def test_field_mistakes(spec, message):
@@ -226,9 +229,12 @@ def test_quoted_yes_no_choices_work():
 
 
 def test_folder_within_accepts_one_path_and_default_inside():
-    recipe = _parse("name: X\ncommand: echo {f}\nfields:\n  f: {type: folder, within: /data, default: /data/a/../b}\n")
-    assert recipe.fields[0].within == ("/data",)
-    assert recipe.fields[0].default == "/data/b"
+    recipe = _parse(
+        "name: X\ncommand: echo {f}\nfields:\n"
+        f"  f: {{type: folder, within: {DATA}, default: {DATA}/a/../b}}\n"
+    )
+    assert recipe.fields[0].within == (os.path.normpath(DATA),)
+    assert recipe.fields[0].default == os.path.normpath(f"{DATA}/b")
 
 
 # --- The recipes folder --------------------------------------------------------------------------
@@ -345,7 +351,7 @@ def test_check_one_file_before_installing_it(tmp_path):
 
 def test_check_output_keeps_square_brackets(folder):
     (folder / "r.yaml").write_text("name: X\ncommand: echo {f}\nfields:\n  f: {type: folder}\n")
-    assert "[/data, ~/results]" in _check()[1]
+    assert f"[{os.path.normpath(DATA)}, ~/results]" in _check()[1]
 
 
 # --- The web UI ---------------------------------------------------------------------------------

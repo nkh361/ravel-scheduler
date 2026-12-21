@@ -6,6 +6,7 @@ This guide explains how to install and use Ravel from the CLI, including common 
 1. Create and activate a virtual environment (recommended):
    - `python3 -m venv .venv`
    - `source .venv/bin/activate`
+   - On Windows (PowerShell): `python -m venv .venv`, then `.venv\Scripts\Activate.ps1`. See "Windows" in the README for how paths work.
 2. Install in editable mode:
    - `pip install -e .`
 

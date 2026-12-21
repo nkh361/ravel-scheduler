@@ -1240,7 +1240,8 @@ def test_stop_during_run_stays_stopped_and_does_not_retry(monkeypatch, tmp_path)
     job = get_job(job_id)
     assert job["status"] == "stopped"
     assert job["stderr"] == "stopped by user"
-    assert job["returncode"] == -15  # SIGTERM, recorded by the worker
+    # Recorded by the worker: SIGTERM, or the code ravel ends Windows processes with.
+    assert job["returncode"] == (15 if os.name == "nt" else -15)
     assert len(list_jobs()) == 1, "a stopped job must not be auto-retried"
 
 
@@ -1395,6 +1396,7 @@ def test_runner_records_exit_code(tmp_path):
     assert proc.returncode == 3
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows processes aren't ended by signals")
 def test_runner_records_signal_as_negative(tmp_path):
     _, recorded = _run_wrapper(
         tmp_path, [sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"]
@@ -1561,7 +1563,7 @@ def test_adopted_job_timeout_kills_whole_job(monkeypatch, tmp_path):
 
     _watch_adopted_job(get_job(job_id), poll_interval=0.05)
 
-    assert proc.wait(timeout=10) == -9
+    assert proc.wait(timeout=10) == (15 if os.name == "nt" else -9)
     job = get_job(job_id)
     assert job["status"] == "failed"
     assert job["stderr"] == "timed out after 1s"
@@ -1573,10 +1575,16 @@ def test_timeout_kills_processes_started_by_the_job(monkeypatch, tmp_path):
     import psutil
 
     pid_file = tmp_path / "bg.pid"
-    job_id = add_job(["sh", "-c", f"sleep 30 & echo $! > {pid_file}; wait"], gpus=0, timeout=1)
+    code = (
+        "import subprocess, sys\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+        "open(sys.argv[1], 'w').write(str(child.pid))\n"
+        "child.wait()\n"
+    )
+    job_id = add_job([sys.executable, "-c", code, str(pid_file)], gpus=0, timeout=3)
     run_once(inline=True)
 
-    assert get_job(job_id)["stderr"] == "timed out after 1s"
+    assert get_job(job_id)["stderr"] == "timed out after 3s"
     bg_pid = int(pid_file.read_text())
 
     def gone():
@@ -1703,7 +1711,7 @@ def _output_env(monkeypatch, tmp_path):
 
 
 def _big_log(path, lines=20000):
-    with open(path, "w") as f:
+    with open(path, "w", newline="\n") as f:
         for i in range(lines):
             f.write(f"step {i:06d} loss=0.123456\n")
 

@@ -4,6 +4,10 @@ Each job runs as ``python -m ravel.runner`` (see runner.py) in its own process
 group (POSIX) so the whole job, including processes it starts, can be ended
 together. The PID stored for a job is the wrapper's, which is also the
 group's ID.
+
+Windows has no signals: a job ravel ends there exits with code 15, where Linux
+and macOS record -15 (stopped) or -9 (killed). Whether a job was stopped or
+timed out comes from its status and message, never from that code.
 """
 import os
 import signal

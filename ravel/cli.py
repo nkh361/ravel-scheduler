@@ -1,5 +1,4 @@
 import os
-import shlex
 import sys
 import time
 from typing import Optional
@@ -7,7 +6,7 @@ from typing import Optional
 import click
 from rich.markup import escape
 
-from . import accounts, actions, history
+from . import accounts, actions, cmdline, history
 from .daemon import daemon_running, daemon_status, start_daemon, stop_daemon
 from .scheduler import add_job, list_jobs
 from .store import get_job, get_job_deps
@@ -15,7 +14,22 @@ from .utils import console
 
 @click.group()
 def main():
-    pass
+    if os.name == "nt":
+        # Output that's piped or redirected uses an old Windows code page. Show
+        # "?" for a character it doesn't have, rather than crash.
+        for stream in (sys.stdout, sys.stderr):
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(errors="replace")
+
+
+def _read_job_file(path: str) -> list[str]:
+    """A Ravelfile or jobs file's lines. It's UTF-8 on every system."""
+    try:
+        with open(path, encoding="utf-8-sig") as handle:  # -sig: Windows editors may add a BOM
+            return handle.read().splitlines()
+    except UnicodeDecodeError:
+        console.print(f"[red]{escape(path)} isn't UTF-8 text.[/] Save it as UTF-8 and try again.")
+        raise SystemExit(1)
 
 @main.command()
 @click.argument("command", nargs=-1, required=True)
@@ -51,7 +65,7 @@ def run(
 
     # One quoted string ("python3 x.py --n 5") is split like the web UI does;
     # several words were already split by your shell and are kept as given.
-    text = command[0] if len(command) == 1 else shlex.join(command)
+    text = command[0] if len(command) == 1 else cmdline.join(command)
     errors = []
     try:
         cmd_list = jobspec.parse_command(text, os.getcwd())
@@ -150,7 +164,7 @@ def _print_job_output(job: dict) -> bool:
     from .store import job_log_path
 
     try:
-        with open(job_log_path(job["id"]), errors="replace") as f:
+        with open(job_log_path(job["id"]), encoding="utf-8", errors="replace") as f:
             printed = False
             while True:
                 chunk = f.read(64 * 1024)
@@ -228,7 +242,7 @@ def tail(job_id: str, follow: bool):
         return
 
     try:
-        with open(log_path) as f:
+        with open(log_path, encoding="utf-8", errors="replace") as f:
             while True:
                 line = f.readline()
                 if line:
@@ -316,8 +330,7 @@ def submit(file: str, gpus: int, priority: int, memory_tag: Optional[str], timeo
     from . import jobspec
     from .store import add_dependencies
 
-    with open(file, "r") as handle:
-        lines = handle.read().splitlines()
+    lines = _read_job_file(file)
 
     try:
         options = jobspec.check_job_options(gpus=gpus, priority=priority, time_limit=timeout, retries=retries)
@@ -392,8 +405,7 @@ def submit(file: str, gpus: int, priority: int, memory_tag: Optional[str], timeo
 @click.argument("file", type=click.Path(exists=True, dir_okay=False))
 def validate(file: str):
     """Validate a Ravelfile or jobs file"""
-    with open(file, "r") as handle:
-        lines = handle.read().splitlines()
+    lines = _read_job_file(file)
 
     defaults = {"gpus": 1, "priority": 0, "memory_tag": None}
     errors = []
@@ -639,7 +651,14 @@ def web(host: str, port: int, threads: Optional[int]):
     try:
         server = make_server(app, host, port, threads or DEFAULT_THREADS)
     except OSError as exc:
-        if exc.errno == errno.EADDRINUSE:
+        if os.name == "nt" and exc.errno == errno.EACCES:
+            # Windows says this both for a port another program holds and for
+            # one it has set aside for itself.
+            console.print(
+                f"[red]Port {port} on {escape(host)} is already in use, or reserved by Windows.[/] "
+                "Is ravel web already running? Stop it, or pick another port with --port."
+            )
+        elif exc.errno == errno.EADDRINUSE:
             console.print(
                 f"[red]Port {port} on {escape(host)} is already in use.[/] Is ravel web already running? "
                 "Stop it, or pick another port with --port."
@@ -802,7 +821,7 @@ def recipes_try(recipe_id: str, values: tuple[str]):
         sys.exit(1)
 
     console.print(f"[green]✓ {escape(recipe.name)}[/] would run, in {escape(filled.cwd)}:")
-    console.print(escape(shlex.join(filled.command)), soft_wrap=True)
+    console.print(escape(cmdline.join(filled.command)), soft_wrap=True)
     console.print("[dim]One argument per line, exactly as the program receives them:[/]")
     for index, arg in enumerate(filled.command):
         console.print(f"  [dim]{index}[/] {escape(repr(arg))}", soft_wrap=True)

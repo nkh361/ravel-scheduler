@@ -10,12 +10,19 @@ concurrency:
 
 jobs:
   unit-tests:
-    name: Unit tests (Python ${{ matrix.python-version }})
-    runs-on: ubuntu-latest
+    name: Unit tests (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         python-version: ["3.10", "3.11", "3.12"]
+        include:
+          - os: windows-latest
+            python-version: "3.11"
+          # Python 3.13 changed which Windows paths count as absolute.
+          - os: windows-latest
+            python-version: "3.13"
 
     steps:
       - name: Checkout

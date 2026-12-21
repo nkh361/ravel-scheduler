@@ -92,9 +92,12 @@ def stop_daemon() -> None:
     try:
         if os.name == "nt":
             import psutil
-            proc = psutil.Process(pid)
-            proc.terminate()
-            proc.wait(timeout=10)
+            try:
+                proc = psutil.Process(pid)
+                proc.terminate()
+                proc.wait(timeout=10)
+            except psutil.NoSuchProcess:
+                raise ProcessLookupError(pid) from None
         else:
             os.kill(pid, signal.SIGTERM)
         console.print("[green]Daemon stopped[/]")
@@ -187,6 +190,10 @@ def _run_job(job_id: str, gpus_assigned: list[int]) -> None:
         return
 
     env = _gpu_env(os.environ, gpus_assigned)
+    if os.name == "nt":
+        # Logs are read as UTF-8, but Python writes redirected output in the
+        # Windows code page unless told otherwise.
+        env.setdefault("PYTHONIOENCODING", "utf-8")
 
     log_path = job_log_path(job_id)
     exit_path = job_exit_path(job_id)

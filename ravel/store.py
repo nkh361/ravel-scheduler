@@ -63,11 +63,17 @@ def truncation_note(omitted_bytes: int, log_path: str) -> str:
     return f"[... {omitted_bytes} earlier bytes not stored; full log: {log_path}]\n"
 
 
+def decode_output(data: bytes) -> str:
+    """Job output as text, with Windows line endings (\\r\\n) made plain."""
+    return data.decode("utf-8", errors="replace").replace("\r\n", "\n")
+
+
 def read_log_tail(log_path: str, max_bytes: int = OUTPUT_TAIL_BYTES) -> str:
     """Return at most the last ``max_bytes`` of a log, reading only that much.
 
     If earlier output was cut off, the result starts with a note saying how
-    much, and where the full log is.
+    much, and where the full log is. Windows line endings become plain ones;
+    the log file keeps the program's own.
     """
     try:
         with open(log_path, "rb") as f:
@@ -79,13 +85,13 @@ def read_log_tail(log_path: str, max_bytes: int = OUTPUT_TAIL_BYTES) -> str:
     except OSError:
         return ""
     if start == 0:
-        return data.decode("utf-8", errors="replace")
+        return decode_output(data)
     # Drop the partial first line (and any split multi-byte character).
     newline = data.find(b"\n")
     if 0 <= newline < len(data) - 1:
         start += newline + 1
         data = data[newline + 1:]
-    return truncation_note(start, log_path) + data.decode("utf-8", errors="replace")
+    return truncation_note(start, log_path) + decode_output(data)
 
 
 def connect() -> sqlite3.Connection:
