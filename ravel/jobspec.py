@@ -11,10 +11,9 @@ can show each message next to its box.
 from __future__ import annotations
 
 import os
-import shlex
 from typing import Any, Dict, List, Optional
 
-from . import recipes
+from . import cmdline, recipes
 
 MAX_COMMAND_CHARS = 10_000
 
@@ -109,8 +108,10 @@ def check_working_dir(value: Any) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError("Working folder must be a folder, like ~/project.")
     path = os.path.expanduser(value.strip())
-    if not os.path.isabs(path):
-        raise ValueError(f"Working folder must be a full path, like ~/project or /data/project, not \"{value}\".")
+    if not cmdline.is_full_path(path):
+        raise ValueError(
+            f"Working folder must be a full path, like ~/project or {cmdline.EXAMPLE_PROJECT}, not \"{value}\"."
+        )
     if not os.path.isdir(path):
         raise ValueError(f"There's no folder {path} on this machine.")
     return os.path.normpath(path)
@@ -119,7 +120,8 @@ def check_working_dir(value: Any) -> str:
 def parse_command(text: Any, cwd: str) -> List[str]:
     """Split a typed command into arguments, the way `ravel run` does.
 
-    No shell is involved: pipes and redirects aren't available. A ``.py``
+    No shell is involved: pipes and redirects aren't available. On Windows,
+    backslashes are kept as typed (see cmdline.py). A ``.py``
     file on its own, or as the first argument after the program, is made
     a full path from ``cwd`` so the job finds it wherever it runs.
     """
@@ -133,12 +135,12 @@ def parse_command(text: Any, cwd: str) -> List[str]:
     if text.endswith(".py") and not any(c.isspace() for c in text):
         return ["python3", os.path.normpath(os.path.join(cwd, os.path.expanduser(text)))]
     try:
-        parts = shlex.split(text)
+        parts = cmdline.split(text)
     except ValueError:
         raise ValueError("The command has a quote that isn't closed. Check its ' and \" marks.") from None
     if not parts:
         raise ValueError("Type a command to run, like python3 train.py --epochs 5.")
-    if len(parts) >= 2 and parts[1].endswith(".py") and not os.path.isabs(parts[1]):
+    if len(parts) >= 2 and parts[1].endswith(".py") and not cmdline.is_full_path(parts[1]):
         parts[1] = os.path.normpath(os.path.join(cwd, parts[1]))
     return parts
 
@@ -305,7 +307,7 @@ def summarize(spec: Dict[str, Any], recipe_name: Optional[str] = None) -> str:
     if recipe_name:
         what = recipe_name
     else:
-        text = shlex.join(spec["command"])
+        text = cmdline.join(spec["command"])
         if len(text) > SUMMARY_COMMAND_CHARS:
             text = text[: SUMMARY_COMMAND_CHARS - 1] + "…"
         what = f"“{text}” in {_home_short(spec.get('cwd'))}"
@@ -343,8 +345,9 @@ def _home_short(path: Optional[str]) -> str:
     if not path:
         return "your home folder"
     home = os.path.expanduser("~")
-    if path == home:
+    # normcase: Windows ignores case in paths, and accepts / as well as \.
+    if os.path.normcase(path) == os.path.normcase(home):
         return "your home folder"
-    if path.startswith(home + os.sep):
+    if os.path.normcase(path).startswith(os.path.normcase(home + os.sep)):
         return "~" + path[len(home):]
     return path

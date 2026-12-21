@@ -1,5 +1,6 @@
 import errno
 import json
+import os
 import socket
 import threading
 import urllib.request
@@ -107,6 +108,14 @@ def test_a_taken_port_says_what_to_do(fake_server):
     assert store.get_meta("web_url") is None  # nothing recorded for an address we never served
 
 
+@pytest.mark.skipif(os.name != "nt", reason="only Windows reports a taken port as access denied")
+def test_a_port_windows_refuses_says_what_to_do(fake_server):
+    fake_server.error = OSError(errno.EACCES, "access denied")
+    output = _web(code=1)
+    assert "already in use, or reserved by Windows" in output
+    assert "pick another port with --port" in output
+
+
 def test_other_listen_errors_are_reported(fake_server):
     fake_server.error = OSError(errno.EADDRNOTAVAIL, "Can't assign requested address")
     assert "ravel web can't listen on 127.0.0.1:8000" in _web(code=1)
@@ -170,15 +179,15 @@ def test_a_real_taken_port_fails_before_serving():
         port = taken.getsockname()[1]
         with pytest.raises(OSError) as raised:
             web_server.make_server(create_app(), "127.0.0.1", port)
-        assert raised.value.errno == errno.EADDRINUSE
+        # Windows reports a port another program holds as "access denied".
+        assert raised.value.errno in ((errno.EACCES, errno.EADDRINUSE) if os.name == "nt" else (errno.EADDRINUSE,))
 
 
 def test_sigterm_stops_it_like_ctrl_c_and_is_put_back_after(fake_server):
-    import os
     import signal
 
     before = signal.getsignal(signal.SIGTERM)
-    fake_server.on_run = lambda: os.kill(os.getpid(), signal.SIGTERM)
+    fake_server.on_run = lambda: signal.raise_signal(signal.SIGTERM)  # os.kill would end this process on Windows
     output = _web()
     assert output.endswith("Stopped ravel web.")
     assert fake_server.made[0]["server"].closed

@@ -5,6 +5,7 @@ Fast, local GPU scheduler with a shared, cross-terminal job queue and daemon.
 1. Create and activate a virtual environment (recommended):
    - `python3 -m venv .venv`
    - `source .venv/bin/activate`
+   - On Windows (PowerShell): `python -m venv .venv`, then `.venv\Scripts\Activate.ps1`
 2. Install in editable mode:
    - `pip install -e .`
 
@@ -174,8 +175,17 @@ What a form can't do: each value fills in its own argument and jobs never go thr
    - Relative paths resolve from the directory containing the batch file.
    - Heredocs are supported.
    - On Windows (PowerShell), commands run via `powershell -NoProfile -Command`.
+   - Save these files as UTF-8.
 12. Validate a Ravelfile/jobs file:
    - `ravel validate Ravelfile`
+
+## Windows
+- Type paths as usual, with backslashes or forward slashes: `ravel run "python C:\work\train.py --out C:\data\new"`.
+- Put quotes around a path with spaces: `ravel run 'python "C:\my work\train.py"'`. A backslash is always part of the path, never an escape, so to use one kind of quote inside an argument, wrap it in the other kind.
+- Folders need a drive or a network share, like `C:\data` or `\\server\share`. `\data` or `/data` is refused, because it depends on the current drive.
+- In a recipe, write paths without quotes or in single quotes. In double quotes, YAML treats a backslash as an escape.
+- A job that ravel stops shows exit code 15, where Linux and macOS show -15.
+- Python jobs write their output as UTF-8, unless you set `PYTHONIOENCODING` yourself.
 
 ## Example
 1. Start a long-running job from one terminal:

@@ -86,13 +86,16 @@ def read_new(job_id: str, offset: int, whole_lines: bool) -> Tuple[str, int]:
             data = f.read(CHUNK_BYTES)
     except OSError:
         return "", offset
+    full = len(data) == CHUNK_BYTES
+    if full and data.endswith(b"\r"):
+        data = data[:-1]  # its \n may be next: keep the pair together
     if whole_lines and data:
         end = max(data.rfind(b"\n"), data.rfind(b"\r"))
         if end >= 0:
             data = data[: end + 1]
-        elif len(data) < CHUNK_BYTES:
+        elif not full:
             return "", offset
-    return data.decode("utf-8", errors="replace"), offset + len(data)
+    return store.decode_output(data), offset + len(data)
 
 
 def events(

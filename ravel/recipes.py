@@ -45,7 +45,6 @@ from __future__ import annotations
 
 import os
 import re
-import shlex
 import string
 import unicodedata
 from dataclasses import dataclass, field
@@ -53,7 +52,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
-from . import store
+from . import cmdline, store
 
 RECIPE_EXTENSIONS = (".yaml", ".yml")
 MAX_RECIPE_BYTES = 64 * 1024
@@ -150,7 +149,7 @@ class Recipe:
             "id": self.id,
             "name": self.name,
             "description": self.description,
-            "command": " ".join(shlex.quote(part) if "{" not in part else part for part in self.command),
+            "command": " ".join(cmdline.quote(part) if "{" not in part else part for part in self.command),
             "fields": [f.to_dict() for f in self.fields],
             "gpus": self.gpus,
             "time_limit": self.time_limit,
@@ -375,17 +374,17 @@ def parse_time_limit(value: Any) -> Optional[int]:
 
 def _full_path(value: Any, key: str) -> str:
     if not isinstance(value, str) or not value.strip():
-        raise RecipeError(f"{key} must be a folder, like /data/results or ~/results.")
+        raise RecipeError(f"{key} must be a folder, like {cmdline.EXAMPLE_RESULTS} or ~/results.")
     path = os.path.expanduser(value.strip())
-    if not os.path.isabs(path):
-        raise RecipeError(f"{key} must be a full path, like /data/results or ~/results, not \"{value}\".")
+    if not cmdline.is_full_path(path):
+        raise RecipeError(f"{key} must be a full path, like {cmdline.EXAMPLE_RESULTS} or ~/results, not \"{value}\".")
     return os.path.normpath(path)
 
 
 def _parse_command(value: Any, fields: Tuple[Field, ...]) -> Tuple[str, ...]:
     if isinstance(value, str):
         try:
-            parts = shlex.split(value)
+            parts = cmdline.split(value)
         except ValueError as exc:
             raise RecipeError(f"The command can't be read ({exc}). Check its quotes.") from None
     elif isinstance(value, list) and all(isinstance(p, (str, int, float)) and not isinstance(p, bool) for p in value):
@@ -551,7 +550,7 @@ def _folder_field(what: str, spec: dict, default: Any, common: dict) -> Field:
         within = [within]
     if not isinstance(within, list) or not within:
         raise RecipeError(
-            f"The {what} needs within: the folders its value must be inside, like [/data, ~/results]. "
+            f"The {what} needs within: the folders its value must be inside, like [{cmdline.EXAMPLE_DATA}, ~/results]. "
             "This stops the form being used to reach other folders."
         )
     roots = tuple(_full_path(root, f"Each folder in within for the {what}") for root in within)
@@ -565,7 +564,7 @@ def _folder_field(what: str, spec: dict, default: Any, common: dict) -> Field:
 
 def _is_inside(path: str, root: str) -> bool:
     try:
-        return os.path.commonpath([path, root]) == root
+        return os.path.normcase(os.path.commonpath([path, root])) == os.path.normcase(root)
     except ValueError:
         return False
 
@@ -738,8 +737,8 @@ def _check_folder(spec: Field, raw: Any) -> str:
     if _bad_characters(text):
         raise RecipeError(f"{spec.label} can't contain line breaks, tabs or other control characters.")
     path = os.path.expanduser(text)
-    if not os.path.isabs(path):
-        raise RecipeError(f"{spec.label} must be a full path inside {allowed}, like {spec.within[0]}/my-run.")
+    if not cmdline.is_full_path(path):
+        raise RecipeError(f"{spec.label} must be a full path inside {allowed}, like {os.path.join(spec.within[0], 'my-run')}.")
     # Follow symlinks and ".." on both sides, so neither can lead outside.
     real = os.path.realpath(path)
     if not any(_is_inside(real, os.path.realpath(root)) for root in spec.within):

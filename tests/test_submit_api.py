@@ -4,11 +4,12 @@ import re
 import pytest
 from click.testing import CliRunner
 
-from ravel import accounts, jobspec, recipes, store
+from ravel import accounts, cmdline, jobspec, recipes, store
 from ravel.cli import main as cli_main
 
 PASSWORD = "correct horse battery"
 HOME = os.path.expanduser("~")
+NO_FOLDER = r"C:\no\such\folder" if os.name == "nt" else "/no/such/folder"
 
 RECIPE = """
 name: Train
@@ -179,8 +180,8 @@ def test_command_is_not_run_through_a_shell():
         ({"command": "echo", "gpus": True}, "gpus", "GPUs must be a whole number, 0 or more, like 1. Use 0 for jobs that don't need a GPU."),
         ({"command": "echo", "time_limit": "soon"}, "time_limit", "Time limit must be like 90s, 30m, 2h or 1h 30m, or a number of seconds. Leave it empty for no limit."),
         ({"command": "echo", "time_limit": 0}, "time_limit", "Time limit must be like 90s, 30m, 2h or 1h 30m, or a number of seconds. Leave it empty for no limit."),
-        ({"command": "echo", "working_dir": "project"}, "working_dir", 'Working folder must be a full path, like ~/project or /data/project, not "project".'),
-        ({"command": "echo", "working_dir": "/no/such/folder"}, "working_dir", "There's no folder /no/such/folder on this machine."),
+        ({"command": "echo", "working_dir": "project"}, "working_dir", f'Working folder must be a full path, like ~/project or {cmdline.EXAMPLE_PROJECT}, not "project".'),
+        ({"command": "echo", "working_dir": NO_FOLDER}, "working_dir", f"There's no folder {NO_FOLDER} on this machine."),
         ({"command": "echo", "working_dir": 7}, "working_dir", "Working folder must be a folder, like ~/project."),
         ({"command": "echo", "memory_tag": "big"}, "memory_tag", '"memory_tag" isn\'t something you can set here.'),
         ({"command": "echo", "recipe": "train"}, "recipe", '"recipe" isn\'t something you can set here.'),
@@ -253,7 +254,8 @@ def test_parse_command(tmp_path):
     cwd = str(tmp_path)
     assert jobspec.parse_command("train.py", cwd) == ["python3", os.path.join(cwd, "train.py")]
     assert jobspec.parse_command("python3 sub/../train.py -x", cwd) == ["python3", os.path.join(cwd, "train.py"), "-x"]
-    assert jobspec.parse_command("python3 /abs/train.py", cwd) == ["python3", "/abs/train.py"]
+    full = "C:/abs/train.py" if os.name == "nt" else "/abs/train.py"
+    assert jobspec.parse_command(f"python3 {full}", cwd) == ["python3", full]
     assert jobspec.parse_command("echo 'a b' c", cwd) == ["echo", "a b", "c"]
 
 

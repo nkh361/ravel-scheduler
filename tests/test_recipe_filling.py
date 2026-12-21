@@ -6,7 +6,7 @@ import sys
 import pytest
 from click.testing import CliRunner
 
-from ravel import recipes
+from ravel import cmdline, recipes
 from ravel.cli import main as cli_main
 from ravel.recipes import RecipeValuesError
 
@@ -224,10 +224,20 @@ def test_folders_outside_within_are_refused(recipe, results, raw):
     assert "inside" in message or "control characters" in message
 
 
+def link_folder(link, target):
+    """A symlink, or on Windows a junction, which doesn't need admin rights."""
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target)
+
+
 def test_symlink_out_of_within_is_refused(recipe, results, tmp_path):
     outside = tmp_path / "secret"
     outside.mkdir()
-    (results / "link").symlink_to(outside)
+    link_folder(results / "link", outside)
     assert "must be inside" in _errors(recipe, out=str(results / "link"))["out"]
     assert "must be inside" in _errors(recipe, out=str(results / "link" / "deeper"))["out"]
 
@@ -241,7 +251,7 @@ def test_default_folder_swapped_for_link_outside_is_refused(tmp_path):
         f"name: F\ncommand: echo {{out}}\nfields:\n  out: {{type: folder, within: [{allowed}], default: {allowed}/out}}\n",
         "f",
     )
-    (allowed / "out").symlink_to(tmp_path / "outside")
+    link_folder(allowed / "out", tmp_path / "outside")
     with pytest.raises(RecipeValuesError, match="must be inside"):
         recipes.fill_recipe(recipe)
 
@@ -249,7 +259,7 @@ def test_default_folder_swapped_for_link_outside_is_refused(tmp_path):
 def test_within_folder_that_is_itself_a_link(tmp_path):
     real = tmp_path / "real"
     real.mkdir()
-    (tmp_path / "data").symlink_to(real)
+    link_folder(tmp_path / "data", real)
     recipe = recipes.parse_recipe(
         f"name: F\ncommand: echo {{out}}\nfields:\n  out: {{type: folder, within: [{tmp_path}/data]}}\n", "f"
     )
@@ -313,7 +323,7 @@ def test_try_shows_the_command(installed):
     code, output = _try("hello", "greeting=hello there", "times=2")
     assert code == 0
     assert "✓ Hello would run" in output
-    assert "echo 'hello there' 2" in output
+    assert cmdline.join(["echo", "hello there", "2"]) in output
     assert "1 'hello there'" in output
 
 

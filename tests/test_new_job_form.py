@@ -98,7 +98,7 @@ def _spec(**overrides):
         (
             _spec(cwd=os.path.join(HOME, "project")),
             None,
-            "Runs “python3 train.py” in ~/project on 1 GPU and stops it after 24 hours if it's still running.",
+            f"Runs “python3 train.py” in ~{os.sep}project on 1 GPU and stops it after 24 hours if it's still running.",
         ),
         (
             _spec(cwd="/data/run"),

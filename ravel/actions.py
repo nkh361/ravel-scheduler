@@ -9,14 +9,13 @@ someone else stopped it) the action is refused with the reason instead of
 overwriting what happened. Each action that changes a job records who did it
 in the job's history.
 """
-import shlex
 import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
-from . import history, jobspec, permissions, procs, store
+from . import cmdline, history, jobspec, permissions, procs, store
 
 STOP_GRACE_SECONDS = 10  # after asking nicely, how long before forcing a job to end
 
@@ -238,7 +237,7 @@ def rerun_form(job: Dict) -> Dict:
         form = {"recipe": job["recipe"], "fields": dict(job.get("recipe_values") or {}), **options}
     else:
         kind = "command"
-        form = {"command": shlex.join(job["command"]), "working_dir": job.get("cwd") or "~", **options}
+        form = {"command": cmdline.join(job["command"]), "working_dir": job.get("cwd") or "~", **options}
     errors: List[Dict] = []
     try:
         if kind == "recipe":
