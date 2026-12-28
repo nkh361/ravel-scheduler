@@ -1,0 +1,26 @@
+# A starter recipe: text and a folder. docs/recipes.md explains the settings.
+# `ravel recipes init` copies it for you and fills in command and working_dir
+# for your machine. Change anything you like; ravel sees it when you save.
+name: Feature report
+description: Runs the feature pipeline and saves its metrics to a file. CPU only, takes a few seconds.
+command: python3 feature_pipeline.py --rows {size} --title {title} --out {folder}
+working_dir: ~/.ravel/examples
+gpus: 0
+time_limit: 10m
+fields:
+  title:
+    type: text
+    label: Title
+    max_length: 80
+    help: Saved with the metrics, so you can tell reports apart.
+  size:
+    type: choice
+    label: Records
+    choices: [1000, 10000, 50000]
+    default: 1000
+  folder:
+    type: folder
+    label: Results folder
+    within: [~/ravel-results]
+    default: ~/ravel-results
+    help: Created if it isn't there. Every run adds a new file.

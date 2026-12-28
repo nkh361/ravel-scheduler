@@ -17,12 +17,14 @@
   <div id="recipes-missing">
     <h3>Add your first recipe</h3>
     <p>A recipe is a small file that turns a command into a form, so nobody has to type it.</p>
+    <p>The quickest start is two working examples. On the machine ravel runs on, run <code>ravel recipes init</code> and they show up here by themselves.</p>
+    <p>Or add one by hand:</p>
     <ol>
       <li>On the machine ravel runs on, open the folder <code>{{ recipe_help.directory }}</code>. Create it if it isn't there.</li>
       <li>
         Save this in it as <code>hello.yaml</code>:
         <pre id="sample-recipe" tabindex="0" aria-label="Sample recipe">{{ recipe_help.sample }}</pre>
-        <button type="button" class="button" id="copy-sample">Copy</button> <span id="sample-copied" role="status"></span>
+        <button type="button" class="button secondary" id="copy-sample">Copy</button> <span id="sample-copied" role="status"></span>
       </li>
       <li>That's it: the recipe shows up here by itself. Change its command and fields to make it your own.</li>
     </ol>

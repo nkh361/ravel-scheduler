@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import math
+import os
 import random
 import statistics
 import time
@@ -70,12 +72,30 @@ def aggregate_metrics(values: list[float]) -> dict[str, float]:
     }
 
 
+def save_report(folder: str, title: str, metrics: dict[str, float]) -> str:
+    """Write the metrics to a new file, named after the time; never over an old one."""
+    os.makedirs(folder, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    number = 1
+    while True:
+        name = f"report-{stamp}.json" if number == 1 else f"report-{stamp}-{number}.json"
+        path = os.path.join(folder, name)
+        try:
+            with open(path, "x", encoding="utf-8") as f:
+                json.dump({"title": title, "metrics": metrics}, f, indent=2, ensure_ascii=False)
+            return path
+        except FileExistsError:
+            number += 1
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Feature pipeline demo for Ravel")
     parser.add_argument("--rows", type=int, default=5000)
     parser.add_argument("--dim", type=int, default=64)
     parser.add_argument("--sleep", type=float, default=0.2)
     parser.add_argument("--seed", type=int, default=7)
+    parser.add_argument("--title", default="Feature report", help="saved with the metrics")
+    parser.add_argument("--out", metavar="FOLDER", help="save the metrics in a new file in this folder")
     args = parser.parse_args()
 
     _seed_all(args.seed)
@@ -99,6 +119,9 @@ def main() -> None:
     print("\nMetrics")
     for key, value in metrics.items():
         print(f"- {key}: {value:.4f}")
+
+    if args.out:
+        print(f"\nSaved to {save_report(args.out, args.title, metrics)}")
 
 
 if __name__ == "__main__":

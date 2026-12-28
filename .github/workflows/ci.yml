@@ -67,6 +67,12 @@ jobs:
           python -m venv /tmp/wheel-env
           /tmp/wheel-env/bin/pip install dist/*.whl
           /tmp/wheel-env/bin/ravel --help
+          # The starter recipes are packed into the wheel: check they came along.
+          cd /tmp
+          export RAVEL_STATE_DIR=/tmp/ravel-smoke
+          /tmp/wheel-env/bin/ravel recipes init
+          /tmp/wheel-env/bin/ravel recipes check
+          test -f /tmp/ravel-smoke/recipes/feature-report.yaml
 
       - name: Upload dist artifacts
         uses: actions/upload-artifact@v4
