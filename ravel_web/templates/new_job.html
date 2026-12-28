@@ -262,8 +262,7 @@
         <h2 id="done-title"></h2>
         <p id="done-summary"></p>
         <div class="actions">
-          <!-- TODO(C2, #36): link to the new job's own page once it exists. -->
-          <a href="/">See it on the dashboard</a>
+          <a id="done-link" href="/">Watch this job</a>
           <button type="button" class="secondary" id="again">Start another job</button>
         </div>
       </div>
@@ -637,6 +636,7 @@
         $("form-panel").hidden = true;
         $("done-title").textContent = data.message;
         $("done-summary").textContent = data.summary || "";
+        $("done-link").href = `/jobs/${encodeURIComponent(data.job.id)}`;
         $("done-panel").hidden = false;
         $("done-panel").focus();
       }

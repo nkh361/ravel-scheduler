@@ -41,6 +41,15 @@ def create_app(require_sign_in: bool = False) -> Flask:
             },
         )
 
+    @app.get("/jobs/<job_id>")
+    def job_page(job_id: str):
+        """A job's own page. It loads everything from GET /api/jobs/<id>."""
+        job = get_job(job_id)
+        return (
+            render_template("job.html", job_id=job_id, title=explain.job_name(job) if job else None),
+            200 if job else 404,
+        )
+
     @app.get("/api/summary")
     def summary():
         statuses = ["queued", "running", "blocked", "failed", "done", "stopped", "canceled"]
@@ -110,7 +119,9 @@ def create_app(require_sign_in: bool = False) -> Flask:
     def job_detail(job_id: str):
         """One job: its details, its status in plain words with the reason
         (``status``), its history, the actions this actor can take on it now,
-        and where to follow its log. Anyone signed in can see any job."""
+        why they can't take the others (``why_not``), and where to follow and
+        download its log. A failed job also has its ``last_lines``. Anyone
+        signed in can see any job."""
         job = get_job(job_id)
         if not job:
             return _error(f"There's no job {job_id}. It may have been cleared.", 404)
@@ -126,8 +137,35 @@ def create_app(require_sign_in: bool = False) -> Flask:
                 "status": explain.explain(job),
                 "history": history.job_history(job_id),
                 "actions": can,
-                "log": {"stream": f"/api/jobs/{job_id}/log", "bytes": logstream.log_size(job_id)},
+                "why_not": _why_not(actor, job),
+                "log": {
+                    "stream": f"/api/jobs/{job_id}/log",
+                    "download": f"/api/jobs/{job_id}/log/download",
+                    "bytes": logstream.log_size(job_id) or len(job.get("stdout") or ""),
+                },
+                "last_lines": logstream.last_lines(job) if job["status"] == "failed" else [],
             }
+        )
+
+    @app.get("/api/jobs/<job_id>/log/download")
+    def job_log_download(job_id: str):
+        """The whole log so far, as a text file."""
+        job = get_job(job_id)
+        if not job:
+            return _error(f"There's no job {job_id}. It may have been cleared.", 404)
+        log = logstream.whole_log(job)
+        if not log:
+            return _error(f"Job {job_id} has no output to download.", 404)
+        size, chunks = log
+        return Response(
+            chunks,
+            mimetype="text/plain",
+            headers={
+                "Content-Length": str(size),
+                "Content-Disposition": f'attachment; filename="ravel-{job["id"]}.log"',
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
         )
 
     @app.get("/api/jobs/<job_id>/log")
@@ -160,7 +198,6 @@ def create_app(require_sign_in: bool = False) -> Flask:
 
         Anyone signed in can see any job's history.
         """
-        # TODO(C2, #36): show these lines on the job page.
         if not get_job(job_id):
             return _error(f"There's no job {job_id}. It may have been cleared.", 404)
         return jsonify({"job_id": job_id, "history": history.job_history(job_id)})
@@ -331,6 +368,20 @@ def _prepare_start(body) -> _Prepared:
     return _Prepared(spec=spec, summary=jobspec.summarize(spec, recipe_name), rerun_of=rerun_of)
 
 
+def _why_not(actor, job: dict) -> dict:
+    """The reason for each action this actor can't take on this job now, for
+    the disabled button. ``rerun`` includes not being allowed to start that
+    kind of job, which the new-job form would refuse."""
+    reasons = {}
+    for action in permissions.JOB_ACTIONS:
+        reason = actions.unavailable_reason(job, action) or permissions.job_action_problem(actor, job, action)
+        if not reason and action == permissions.RERUN:
+            reason = permissions.start_problem(actor, permissions.RECIPE if job.get("recipe") else permissions.COMMAND)
+        if reason:
+            reasons[action] = reason
+    return reasons
+
+
 def _ensure_daemon() -> None:
     """Start the daemon if it isn't running, so a queued job actually runs."""
     if not daemon_running():
@@ -392,6 +443,7 @@ def _serialize_job_detail(job: dict) -> dict:
         deps.append({"id": dep_id, "status": dep["status"] if dep else "cleared"})
     return {
         **_serialize_job(job),
+        "name": explain.job_name(job),
         "started_at": job.get("started_at"),
         "returncode": job.get("returncode"),
         "gpus_assigned": job.get("gpus_assigned") or [],

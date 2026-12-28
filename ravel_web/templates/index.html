@@ -131,6 +131,7 @@
       .status-blocked { color: var(--warn); }
       .status-done { color: var(--accent); }
       .status-stopped, .status-canceled { color: var(--warn); }
+      td a { color: var(--accent); }
       .empty {
         color: var(--muted);
         font-size: 12px;
@@ -284,7 +285,7 @@
         let html = `<table><thead><tr><th>Status</th><th>ID</th><th>Started by</th><th>GPUs</th><th>Priority</th><th>Created</th><th>Command</th></tr></thead><tbody>`;
         jobs.forEach((job) => {
           const cls = `status-${job.status}`;
-          html += `<tr><td class="${cls}">${esc(job.status)}</td><td>${esc(job.id)}</td><td>${esc(job.owner ?? "-")}</td><td>${esc(job.gpus ?? "-")}</td><td>${esc(job.priority ?? 0)}</td><td>${esc(job.created_at ?? "-")}</td><td>${esc(job.command)}</td></tr>`;
+          html += `<tr><td class="${cls}">${esc(job.status)}</td><td><a href="/jobs/${encodeURIComponent(job.id)}">${esc(job.id)}</a></td><td>${esc(job.owner ?? "-")}</td><td>${esc(job.gpus ?? "-")}</td><td>${esc(job.priority ?? 0)}</td><td>${esc(job.created_at ?? "-")}</td><td>${esc(job.command)}</td></tr>`;
         });
         html += `</tbody></table>`;
         el.innerHTML = html;

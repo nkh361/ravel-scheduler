@@ -63,8 +63,10 @@ def test_waiting_jobs_say_where_they_are_in_line():
     assert _explain(first) == {
         "state": "queued", "label": "Waiting", "reason": "It's next in line. It needs 1 free GPU.", "tone": "waiting",
     }
-    assert _reason(second) == "1 other job is ahead of it."
-    assert _reason(third) == "2 other jobs are ahead of it."
+    assert _reason(second) == "1 job is ahead of it."
+    assert _reason(third) == "2 jobs are ahead of it."
+    assert _reason(_job(gpus=1)) == "Waiting for a free GPU: 3 jobs are ahead of it."
+    assert _reason(_job(gpus=2)) == "Waiting for 2 free GPUs: 4 jobs are ahead of it."
 
 
 def test_waiting_with_no_scheduler_says_how_to_start_it():
@@ -77,7 +79,7 @@ def test_waiting_for_dependencies_names_them():
     second = _job()
     third = _job(depends_on=[first, second])
     store.try_claim_job(first, [])
-    assert _reason(third) == f"It starts once job {first} (running) and job {second} (queued) have finished."
+    assert _reason(third) == f"Waits for echo x (job {first}, running) and echo x (job {second}, waiting) to finish."
 
 
 def test_blocked_jobs_name_the_dependency_and_what_to_do():
@@ -86,7 +88,7 @@ def test_blocked_jobs_name_the_dependency_and_what_to_do():
     store.mark_blocked_jobs_due_to_failed_deps()
     assert _explain(job_id)["label"] == "Can't run"
     assert _reason(job_id) == (
-        f"It depends on job {dep} (failed), so it can't run. Rerun that job, then rerun this one."
+        f"It depends on echo x (job {dep}, failed), so it can't run. Rerun that job, then rerun this one."
     )
 
 
@@ -102,7 +104,7 @@ def test_running_says_since_when_where_and_its_deadline():
     _set(job_id, started_at="2026-12-19T15:25:00")
     assert _explain(job_id)["tone"] == "active"
     assert _reason(job_id) == (
-        "Started at 15:25, 5m ago, on GPUs 0, 1. ravel will stop it at 15:55 if it's still running "
+        "Running for 5m, since 15:25, on GPUs 0, 1. ravel will stop it at 15:55 if it's still running "
         "(time limit 30m)."
     )
 
@@ -130,6 +132,32 @@ def test_failures_say_why(returncode, stderr, reason):
     job_id = _ended("failed", returncode, stderr, timeout=600)
     assert _explain(job_id)["tone"] == "bad"
     assert _reason(job_id) == reason
+
+
+@pytest.mark.parametrize(
+    "returncode, stderr, step",
+    [
+        (None, "timed out after 600s", "longer time limit"),
+        (None, LOST_JOB_MESSAGE, "Check whether its results are there"),
+        (127, "", "Fix the command"),
+        (-9, "", "less memory"),
+        (2, "", "Look for an error in the last lines"),
+        (None, "No such file or directory", "Fix the problem above"),
+    ],
+)
+def test_failures_say_what_to_do_next(returncode, stderr, step):
+    assert step in _explain(_ended("failed", returncode, stderr, timeout=600))["next_step"]
+
+
+def test_only_failed_jobs_have_a_next_step():
+    for job_id in (_job(), _ended("done", 0), _ended("stopped")):
+        assert "next_step" not in _explain(job_id)
+
+
+def test_a_retried_failure_points_at_the_retry():
+    job_id = _ended("failed", 1)
+    history.record(job_id, history.RETRIED, "ravel", new_job="abc12345", attempt=1, of=2)
+    assert _explain(job_id)["next_step"].startswith("See how job abc12345 goes")
 
 
 def test_failures_mention_the_automatic_retry():
@@ -207,7 +235,10 @@ def test_job_detail_has_everything_the_job_page_needs(team, monkeypatch):
     }
     assert re.fullmatch(r"Submitted by maya at \d\d:\d\d", data["history"][0]["text"])
     assert data["actions"] == ["cancel", "rerun"]
-    assert data["log"] == {"stream": f"/api/jobs/{job_id}/log", "bytes": 0}
+    assert data["log"] == {
+        "stream": f"/api/jobs/{job_id}/log", "download": f"/api/jobs/{job_id}/log/download", "bytes": 0,
+    }
+    assert data["last_lines"] == []
 
 
 def test_job_detail_actions_follow_permissions(team):
