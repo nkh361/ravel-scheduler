@@ -4,14 +4,15 @@ searched by name or command, in the order people look for them.
 Everything here works from one query for the jobs and one for the queue, never
 one per job, because every open dashboard asks again every few seconds.
 """
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
 from . import cmdline, explain, recipes, store
-from .history import format_duration, since
+from .history import at_time, by, format_duration, since
 
 MINE = "mine"
 EVERYONE = "everyone"
+REMOVED = "removed"  # a filter of its own, for admins
 
 # Filter -> the statuses it covers. A job that can't run is with the failed
 # ones: it won't start by itself, so someone has to do something about it.
@@ -34,6 +35,7 @@ def job_list(
     search: str = "",
     limit: int = DEFAULT_LIMIT,
     now: Optional[datetime] = None,
+    include_removed: bool = False,
 ) -> Dict:
     """``{"jobs", "total", "counts"}``: up to ``limit`` jobs, how many match in
     all, and how many each filter would show (``all`` and one per FILTERS) for
@@ -43,22 +45,39 @@ def job_list(
     it's doing) and ``added`` besides its stored columns. Running jobs come
     first, then waiting ones in the order they'll start, then the rest, most
     recently ended first.
+
+    ``include_removed`` (for admins) also counts removed jobs, and allows
+    ``show=REMOVED`` to list them, latest removed first. No other filter shows them.
     """
     now = now or datetime.now()
     book = recipes.load_recipes()
     words = search[:MAX_SEARCH_CHARS].lower().split()
-    found = []
-    for job in store.list_jobs():
-        if who == MINE and (job.get("owner") or "").lower() != username.lower():
-            continue
-        job["name"] = explain.job_name(job, book)
-        if words and not _matches(job, words):
-            continue
-        found.append(job)
 
+    def pick(jobs: List[Dict]) -> List[Dict]:
+        picked = []
+        for job in jobs:
+            if who == MINE and (job.get("owner") or "").lower() != username.lower():
+                continue
+            job["name"] = explain.job_name(job, book)
+            if not words or _matches(job, words):
+                picked.append(job)
+        return picked
+
+    found = pick(store.list_jobs())
     counts = {"all": len(found)}
     for name, statuses in FILTERS.items():
         counts[name] = sum(job["status"] in statuses for job in found)
+    if include_removed:
+        removed = pick(store.list_jobs(removed=True))
+        counts[REMOVED] = len(removed)
+        if show == REMOVED:
+            removed.sort(key=lambda j: j["removed_at"], reverse=True)
+            for job in removed[:limit]:
+                until = datetime.fromisoformat(job["removed_at"]) + timedelta(days=store.RESTORE_DAYS)
+                job["label"], job["tone"] = "Removed", "neutral"
+                job["note"] = f"{by(job['removed_by'] or '').strip()} {at_time(job['removed_at'], now)}, kept until {until.day} {until:%b}".strip()
+                job["added"] = since(job["created_at"], now)
+            return {"jobs": removed[:limit], "total": len(removed), "counts": counts}
     if show in FILTERS:
         found = [job for job in found if job["status"] in FILTERS[show]]
 
@@ -108,6 +127,13 @@ def _note(job: Dict, place: Dict[str, int], now: datetime) -> str:
     if job.get("started_at") and job.get("finished_at"):
         return f"after {_between(job['started_at'], datetime.fromisoformat(job['finished_at']))}"
     return ""
+
+
+def running_for(job: Dict, now: Optional[datetime] = None) -> Optional[str]:
+    """"2h 14m" for a running job, else None."""
+    if job["status"] != "running" or not job.get("started_at"):
+        return None
+    return _between(job["started_at"], now or datetime.now())
 
 
 def _between(start: str, end: datetime) -> str:

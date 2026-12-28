@@ -6,7 +6,15 @@ import psutil
 
 from ravel import accounts, actions, explain, history, joblist, jobspec, permissions, recipes
 from ravel.daemon import daemon_running, start_daemon
-from ravel.store import add_job, count_jobs_by_status, get_job, get_job_deps, list_jobs, purge_removed_jobs
+from ravel.store import (
+    RESTORE_DAYS,
+    UNDO_CANCEL_SECONDS,
+    add_job,
+    count_jobs_by_status,
+    get_job,
+    get_job_deps,
+    purge_removed_jobs,
+)
 from ravel_web import logstream
 from ravel_web.auth import acting_actor, init_auth, job_owner
 
@@ -24,7 +32,7 @@ def create_app(require_sign_in: bool = False) -> Flask:
     def index():
         actor = acting_actor()
         # Without accounts every job is this computer's user's, so there's no "mine" to pick.
-        return render_template("index.html", settings={"tabs": not (actor or {}).get("local")})
+        return render_template("index.html", settings={"tabs": not (actor or {}).get("local")}, **_action_settings(actor))
 
     @app.get("/new")
     def new_job():
@@ -48,7 +56,12 @@ def create_app(require_sign_in: bool = False) -> Flask:
         """A job's own page. It loads everything from GET /api/jobs/<id>."""
         job = get_job(job_id)
         return (
-            render_template("job.html", job_id=job_id, title=explain.job_name(job) if job else None),
+            render_template(
+                "job.html",
+                job_id=job_id,
+                title=explain.job_name(job) if job else None,
+                **_action_settings(acting_actor()),
+            ),
             200 if job else 404,
         )
 
@@ -112,27 +125,29 @@ def create_app(require_sign_in: bool = False) -> Flask:
         Answers with ``jobs``, the ``total`` that match, ``counts`` for every
         filter and whether the ``scheduler`` is running.
 
+        Each job has the one ``action`` its row offers this actor, if any.
+
         Removed jobs are left out; admins can list only those with
-        ``?removed=1``, to restore one."""
+        ``show=removed`` (or ``?removed=1``), to restore one."""
+        actor = acting_actor()
+        is_admin = bool(actor) and actor.get("role") == accounts.ADMIN
         limit = min(max(request.args.get("limit", joblist.DEFAULT_LIMIT, type=int), 1), joblist.MAX_LIMIT)
-        removed = request.args.get("removed") in ("1", "true", "yes")
-        if removed:
-            actor = acting_actor()
-            if not actor or actor.get("role") != accounts.ADMIN:
-                return _error("Only admins can see removed jobs.", 403)
-            purge_removed_jobs()
-            jobs = list_jobs(removed=True)[:limit]
-            return jsonify({"jobs": [_serialize_job(j) for j in jobs]})
         who = request.args.get("who", joblist.EVERYONE)
         show = request.args.get("show") or None
+        if request.args.get("removed") in ("1", "true", "yes"):
+            show = joblist.REMOVED
+        if show == joblist.REMOVED:
+            if not is_admin:
+                return _error("Only admins can see removed jobs.", 403)
+            purge_removed_jobs()
         if who not in (joblist.MINE, joblist.EVERYONE):
             return _error("Jobs can be listed for \"mine\" or \"everyone\".", 400)
-        if show and show not in joblist.FILTERS:
+        if show and show != joblist.REMOVED and show not in joblist.FILTERS:
             return _error(f"Jobs can be filtered by {', '.join(joblist.FILTERS)}.", 400)
-        found = joblist.job_list(job_owner(), who, show, request.args.get("q", ""), limit)
+        found = joblist.job_list(job_owner(), who, show, request.args.get("q", ""), limit, include_removed=is_admin)
         extra = ("name", "label", "tone", "note", "added")
         return jsonify({
-            "jobs": [{**_serialize_job(j), **{key: j[key] for key in extra}} for j in found["jobs"]],
+            "jobs": [{**_serialize_job(j), **{key: j[key] for key in extra}, "action": _row_action(actor, j)} for j in found["jobs"]],
             "total": found["total"],
             "counts": found["counts"],
             "scheduler": "running" if daemon_running() else "stopped",
@@ -391,6 +406,28 @@ def _prepare_start(body) -> _Prepared:
     return _Prepared(spec=spec, summary=jobspec.summarize(spec, recipe_name), rerun_of=rerun_of)
 
 
+def _action_settings(actor) -> dict:
+    """What templates/_job_actions.html needs."""
+    return {
+        "can_restore": (actor or {}).get("role") == accounts.ADMIN,
+        "undo_seconds": UNDO_CANCEL_SECONDS,
+        "restore_days": RESTORE_DAYS,
+    }
+
+
+def _row_action(actor, job: dict) -> Optional[str]:
+    """The one button a job's row in the list has for this actor: how to end
+    it, or once it has ended, remove it. None if they can't, and while a
+    cancel can be undone, so a second click can't remove what the first canceled."""
+    can = actions.available(job)
+    if permissions.UNDO_CANCEL in can:
+        return None
+    for action in (permissions.STOP, permissions.CANCEL, permissions.REMOVE, permissions.RESTORE):
+        if action in can and not permissions.job_action_problem(actor, job, action):
+            return action
+    return None
+
+
 def _why_not(actor, job: dict) -> dict:
     """The reason for each action this actor can't take on this job now, for
     the disabled button. ``rerun`` includes not being allowed to start that
@@ -441,6 +478,7 @@ def _serialize_job(job: dict) -> dict:
     return {
         "id": job["id"],
         "status": job["status"],
+        "running_for": joblist.running_for(job),
         "owner": job.get("owner"),
         "recipe": job.get("recipe"),
         "recipe_values": job.get("recipe_values"),

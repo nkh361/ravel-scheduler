@@ -80,7 +80,6 @@
         cursor: pointer;
         text-decoration: none;
       }
-      .button.danger { border-color: var(--fail); }
       .button.primary { color: #0f1115; background: var(--accent); border-color: var(--accent); font-weight: 600; }
       .button[aria-disabled="true"] { color: var(--muted); border: 1px dashed var(--edge); cursor: not-allowed; }
       .button[aria-busy="true"] { opacity: 0.7; cursor: progress; }
@@ -116,9 +115,6 @@
       dd { margin: 0; overflow-wrap: anywhere; }
       code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; }
       #history { margin: 12px 0 0; padding-left: 20px; }
-
-      dialog { color: var(--text); background: var(--panel); border: 1px solid var(--edge); border-radius: 14px; padding: 24px; max-width: 460px; }
-      dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
 
       @media (max-width: 560px) {
         header, main { padding: 14px; }
@@ -157,6 +153,7 @@
           <a class="button" id="rerun" role="button">Run again</a>
           <button type="button" class="button" id="copy">Copy link</button>
           <a class="button" id="download" role="button">Download log</a>
+          <button type="button" class="button" id="tidy" hidden></button>
         </div>
         <ul class="why-not" id="why-not"></ul>
         <p class="message" id="message" role="status"></p>
@@ -190,30 +187,23 @@
         <h2 id="history-title">History</h2>
         <ol id="history"></ol>
       </section>
-
-      <dialog id="confirm" aria-labelledby="confirm-title">
-        <h2 id="confirm-title">Stop this job?</h2>
-        <p id="confirm-text"></p>
-        <div class="actions">
-          <button type="button" class="button danger" id="confirm-stop">Stop it</button>
-          <button type="button" class="button" id="confirm-keep" autofocus>Keep it running</button>
-        </div>
-      </dialog>
       {% endif %}
     </main>
 
     {% if title %}
+    {% include "_job_actions.html" %}
     <script>
       const JOB_ID = {{ job_id | tojson }};
       const API = `/api/jobs/${encodeURIComponent(JOB_ID)}`;
       const POLL_MS = 2000;
       const IDLE_POLL_MS = 15000;
       const RETRY_MS = 5000;
+      const SETTLE_MS = 500;
       const NEAR_BOTTOM_PX = 24;
       const MAX_LOG_CHARS = 2000000;
 
       const $ = (id) => document.getElementById(id);
-      const state = { data: null, endAction: null, timer: null, loadSeq: 0, gone: false };
+      const state = { data: null, endAction: null, tidyAction: null, changedAt: 0, timer: null, loadSeq: 0, gone: false };
 
       // Names, commands and logs come from other actors: always textContent, never innerHTML.
       function el(tag, attrs = {}, text) {
@@ -260,7 +250,6 @@
         $("message").className = bad ? "message bad" : "message";
         $("message").textContent = text;
         state.unreachable = false;
-        state.messageStatus = null;
       }
 
       // --- Status, buttons and details ---------------------------------------
@@ -283,7 +272,8 @@
           state.unreachable = true;
         }
         const job = state.data && state.data.job;
-        const soon = !job || state.unreachable || isActive(job.status) || job.undo_until;
+        const soon = !job || state.unreachable || isActive(job.status) || job.undo_until
+          || (job.removed_at && !state.data.why_not.restore && !{{ can_restore | tojson }}); // their undo is about to run out
         state.timer = setTimeout(load, soon ? POLL_MS : IDLE_POLL_MS);
       }
 
@@ -296,14 +286,13 @@
         $("next").hidden = true;
         document.querySelector(".actions").hidden = true;
         $("why-not").textContent = "";
-        if ($("confirm").open) $("confirm").close();
+        JobActions.gone(JOB_ID);
       }
 
       function render(data) {
         const before = state.data;
         state.data = data;
         const { job, status } = data;
-        if (state.messageStatus && state.messageStatus !== job.status) say("");
         setText($("name"), job.name);
         $("status").dataset.tone = status.tone;
         setText($("label"), status.label);
@@ -320,10 +309,7 @@
         setText($("last-lines"), lines.join("\n"));
         renderDetails(job);
         renderHistory(data.history);
-        if ($("confirm").open) {
-          if (job.status === "running") $("confirm-text").textContent = confirmText(data);
-          else $("confirm").close();
-        }
+        JobActions.update(job);
         // Follow again if the job is going again, such as after an undone cancel.
         if (isActive(job.status) && log.ended) log.open();
         log.describe();
@@ -350,6 +336,7 @@
         let action = "stop", text = "Stop";
         if (["queued", "blocked"].includes(job.status)) { action = "cancel"; text = "Cancel"; }
         else if (job.undo_until) { action = "undo-cancel"; text = "Undo cancel"; }
+        if (state.endAction !== action) state.changedAt = performance.now();
         state.endAction = action;
         $("end").hidden = false;
         $("end").classList.toggle("danger", action !== "undo-cancel");
@@ -357,10 +344,19 @@
 
         const noLog = logInfo.bytes ? null : isActive(job.status) ? "It hasn't printed anything yet." : "It didn't print anything.";
         setButton($("end"), whyNot[action], "why-end");
+        // Once it has ended: remove it from the lists, or restore it if it was removed.
+        const tidy = job.removed_at ? "restore" : isActive(job.status) ? null : "remove";
+        const tidyText = tidy === "restore" ? "Restore" : "Remove";
+        if (state.tidyAction !== tidy) state.changedAt = performance.now();
+        state.tidyAction = tidy;
+        $("tidy").hidden = !tidy;
+        setText($("tidy"), tidyText);
+        setButton($("tidy"), tidy && whyNot[tidy], "why-tidy");
+
         setLink($("rerun"), `/new?rerun=${encodeURIComponent(JOB_ID)}`, whyNot.rerun, "why-rerun");
         setLink($("download"), logInfo.download, noLog, "why-download");
 
-        const reasons = [["why-end", text, whyNot[action]], ["why-rerun", "Run again", whyNot.rerun], ["why-download", "Download log", noLog]]
+        const reasons = [["why-end", text, whyNot[action]], ["why-rerun", "Run again", whyNot.rerun], ["why-download", "Download log", noLog], ["why-tidy", tidyText, tidy && whyNot[tidy]]]
           .filter(([, , reason]) => reason);
         const key = JSON.stringify(reasons);
         if ($("why-not").dataset.key === key) return;
@@ -411,37 +407,22 @@
 
       const isOff = (node) => node.getAttribute("aria-disabled") === "true" || node.hasAttribute("aria-busy");
 
-      async function act(action) {
-        const button = $("end");
-        button.setAttribute("aria-busy", "true");
-        try {
-          const { data } = await api("POST", `${API}/${action}`);
-          say(data.error || data.message || "", Boolean(data.error));
-        } catch (e) {
-          if (e.message === "signed out") return;
-          say("ravel couldn't be reached, so nothing changed. Check your connection and try again.", true);
-        } finally {
-          button.removeAttribute("aria-busy");
-        }
-        await load();
-        // The message is about this status: clear it once the job moves on.
-        if (state.data) state.messageStatus = state.data.job.status;
+      function onAction(button, getAction) {
+        button.addEventListener("click", async (event) => {
+          // The page updates by itself: ignore a click aimed at the button that was here a
+          // moment ago, and the second half of a double click. (detail is 0 for the keyboard.)
+          if (isOff(button) || event.detail > 1) return;
+          if (event.detail && performance.now() - state.changedAt < SETTLE_MS) return;
+          const action = getAction();
+          if (action !== "stop") button.setAttribute("aria-busy", "true");
+          await JobActions.run(state.data.job, action, {
+            keyboard: event.detail === 0,
+            done: async () => { button.removeAttribute("aria-busy"); await load(); },
+          });
+        });
       }
-
-      function confirmText({ job, status }) {
-        const running = /^Running for ([^,]+)/.exec(status.reason);
-        return `${job.name} has been running${running ? ` for ${running[1]}` : ""}. Stopping can't be undone, and anything it hasn't saved is lost.`;
-      }
-
-      $("end").addEventListener("click", () => {
-        if (isOff($("end"))) return;
-        // Only stopping a running job asks first: a cancel can be undone.
-        if (state.endAction !== "stop") return act(state.endAction);
-        $("confirm-text").textContent = confirmText(state.data);
-        $("confirm").showModal();
-      });
-      $("confirm-keep").addEventListener("click", () => $("confirm").close());
-      $("confirm-stop").addEventListener("click", () => { $("confirm").close(); act("stop"); });
+      onAction($("end"), () => state.endAction);
+      onAction($("tidy"), () => state.tidyAction);
 
       $("copy").addEventListener("click", async () => {
         const link = `${window.location.origin}/jobs/${encodeURIComponent(JOB_ID)}`;
