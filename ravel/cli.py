@@ -751,6 +751,36 @@ def recipes():
     pass
 
 
+@recipes.command("init")
+def recipes_init():
+    """Add two working starter recipes to try, copy and change"""
+    from . import recipes as recipe_files, starter
+    from .store import state_dir
+
+    try:
+        done = starter.init()
+    except PermissionError:
+        console.print(f"[red]ravel isn't allowed to write in {escape(state_dir())}.[/] Check who owns that folder.")
+        sys.exit(1)
+    except OSError as exc:
+        console.print(f"[red]The starter recipes couldn't be added:[/] {escape(str(exc))}")
+        sys.exit(1)
+    for path in done.added:
+        console.print(f"[green]✓ Added[/] {escape(path)}", soft_wrap=True)
+    for path in done.kept:
+        console.print(f"[dim]- Kept yours: {escape(path)}[/]", soft_wrap=True)
+    if not done.added:
+        console.print("Nothing to add: you have them all. To get an original back, rename or delete your copy and run this again.", soft_wrap=True)
+        return
+    console.print(
+        "\nThey're on the New job page now: start the web UI with `ravel web`, or see what one would run with "
+        "`ravel recipes try feature-pipeline`.\n"
+        f"To make your own, copy a file in {escape(recipe_files.recipes_dir())} to a new name and change it. "
+        "docs/recipes.md goes through one line by line.",
+        soft_wrap=True,
+    )
+
+
 @recipes.command("check")
 @click.argument("file", required=False, type=click.Path(exists=True, dir_okay=False))
 def recipes_check(file: Optional[str]):
@@ -770,7 +800,7 @@ def recipes_check(file: Optional[str]):
 
     book = recipe_files.load_recipes()
     if not book.recipes and not book.problems:
-        console.print(f"No recipes yet. Add recipe files (.yaml) to {escape(book.directory)}")
+        console.print(f"No recipes yet. Add two examples with `ravel recipes init`, or your own files (.yaml) to {escape(book.directory)}")
         return
     for recipe in book.recipes.values():
         console.print(f"[green]✓ {escape(recipe.id)}[/] {escape(recipe.name)} {_recipe_summary(recipe)}")

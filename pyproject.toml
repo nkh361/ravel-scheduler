@@ -24,5 +24,10 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["ravel", "ravel_web"]
 
+# The starter recipes and their script (see ravel/starter.py).
+[tool.hatch.build.targets.wheel.force-include]
+"examples/feature_pipeline.py" = "ravel/_starter/feature_pipeline.py"
+"examples/recipes" = "ravel/_starter/recipes"
+
 [tool.hatch.build.targets.sdist]
-include = ["ravel", "ravel_web", "tests", "README.md"]
+include = ["ravel", "ravel_web", "examples", "tests", "README.md"]

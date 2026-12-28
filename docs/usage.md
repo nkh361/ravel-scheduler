@@ -107,6 +107,10 @@ Signing in:
 ## Recipes
 A recipe turns a command into a simple form, so teammates can start a job by filling in a few fields instead of typing a command. Admins write them as YAML files in `~/.ravel/recipes/`; the file name (lowercase, like `features.yaml`) becomes the recipe's id.
 
+To start from working examples, run `ravel recipes init`: it adds two recipes and the script they run, and never changes files you already have. The [admin guide to recipes](recipes.md) goes through one of them line by line and shows how to make your own.
+
+A recipe looks like this:
+
 ```yaml
 name: Feature pipeline
 description: Builds features from synthetic records.
