@@ -186,6 +186,7 @@
       <section class="panel" aria-labelledby="history-title">
         <h2 id="history-title">History</h2>
         <ol id="history"></ol>
+        <p class="muted" id="no-history" hidden>When someone stops, removes or reruns this job, it shows here. What happened before ravel kept a history isn't listed.</p>
       </section>
       {% endif %}
     </main>
@@ -396,6 +397,7 @@
         const key = JSON.stringify(events.map((e) => e.text));
         if ($("history").dataset.key === key) return;
         $("history").dataset.key = key;
+        $("no-history").hidden = events.length > 0;
         $("history").replaceChildren(...events.map((event) => {
           const item = el("li");
           setLinked(item, event.text);
@@ -559,7 +561,7 @@
           if (status === "running") {
             if (!this.connected) text = "Reconnecting…";
             else if (!this.following) text = "Paused while you read";
-            else text = empty ? "Nothing printed yet" : "Following new output";
+            else text = empty ? "What it prints shows here" : "Following new output";
           } else if (isActive(status)) text = "Its output appears here once it starts";
           else if (empty && this.ended) text = "It didn't print anything";
           else if (this.ended) text = "Complete";

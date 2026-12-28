@@ -54,6 +54,21 @@ import yaml
 
 from . import cmdline, store
 
+# A first recipe to copy, shown when there are none. The name goes to the
+# program as its own argument, not into the code, which is how recipes stay safe.
+SAMPLE_RECIPE = f"""\
+name: Say hello
+description: Prints a greeting. Takes a second and needs no GPU.
+command: {"python" if cmdline.IS_WINDOWS else "python3"} -c "import sys; print('Hello,', sys.argv[1])" {{who}}
+gpus: 0
+time_limit: 1m
+fields:
+  who:
+    type: text
+    label: Who to greet
+    default: world
+"""
+
 RECIPE_EXTENSIONS = (".yaml", ".yml")
 MAX_RECIPE_BYTES = 64 * 1024
 DEFAULT_GPUS = 1

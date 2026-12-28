@@ -90,6 +90,12 @@ def job_list(
     return {"jobs": jobs, "total": len(found), "counts": counts}
 
 
+def never_had_jobs(username: str, who: str = EVERYONE) -> bool:
+    """True if there has been no job at all, removed ones included, so it's a first visit."""
+    jobs = store.list_jobs(removed=None)
+    return not any(who != MINE or (job.get("owner") or "").lower() == username.lower() for job in jobs)
+
+
 def _matches(job: Dict, words: List[str]) -> bool:
     """Every word is somewhere in the recipe's name or id, the command or the job's id."""
     text = " ".join([job["name"], job.get("recipe") or "", cmdline.join(job["command"]), job["id"]]).lower()
