@@ -64,6 +64,26 @@ def available(job: Dict) -> List[str]:
     return [permissions.RERUN, permissions.REMOVE]
 
 
+def unavailable_reason(job: Dict, action: str) -> Optional[str]:
+    """Why the job's state doesn't allow ``action`` now, or None if it does."""
+    if action in available(job):
+        return None
+    if job.get("removed_at"):
+        return "This job was removed. An admin can restore it first."
+    status = job["status"]
+    if action == permissions.STOP:
+        return "It hasn't started yet. Cancel it instead." if status in ("queued", "blocked") else "It isn't running any more."
+    if action == permissions.CANCEL:
+        return "It has already started. Stop it instead." if status == "running" else "It has already ended."
+    if action == permissions.UNDO_CANCEL:
+        if status == "canceled":
+            return f"A cancel can only be undone for {store.UNDO_CANCEL_SECONDS} seconds. Run it again instead."
+        return "It isn't canceled."
+    if action == permissions.REMOVE:
+        return "It hasn't ended yet."
+    return "It isn't removed."
+
+
 # --- Stop --------------------------------------------------------------------
 
 def stop(job_id: str, actor: str, wait: bool = True) -> Outcome:

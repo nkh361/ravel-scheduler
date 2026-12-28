@@ -122,6 +122,12 @@ def at_time(at: str, now: Optional[datetime] = None) -> str:
     return f"on {moment.day} {moment:%b} {moment.year} at {clock}"
 
 
+def since(at: str, now: Optional[datetime] = None) -> str:
+    """at_time() to follow "since": "14:02" today, else "3 Dec at 14:02"."""
+    text = at_time(at, now)
+    return text[3:] if text.startswith(("at ", "on ")) else text
+
+
 def _attempt(detail: Dict) -> str:
     attempt, of = detail.get("attempt"), detail.get("of")
     return f" (retry {attempt} of {of})" if attempt and of else ""

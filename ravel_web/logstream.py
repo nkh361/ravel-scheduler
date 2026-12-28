@@ -20,8 +20,9 @@ one of the server's threads forever.
 """
 import json
 import os
+import re
 import time
-from typing import Callable, Dict, Iterator, Optional, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 from ravel import explain, store
 
@@ -38,6 +39,63 @@ def log_size(job_id: str) -> int:
         return os.path.getsize(store.job_log_path(job_id))
     except OSError:
         return 0
+
+
+LAST_LINES_BYTES = 16 * 1024
+ANSI_CODES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
+
+def last_lines(job: Dict, count: int = 20) -> List[str]:
+    """The last lines of a job's output, as a terminal would leave them: a
+    progress bar that redraws itself is one line, and colour codes are gone.
+    Reads only the log's end, or the copy in the database if the file is gone.
+    """
+    try:
+        with open(store.job_log_path(job["id"]), "rb") as f:
+            start = max(0, os.fstat(f.fileno()).st_size - LAST_LINES_BYTES)
+            f.seek(start)
+            text = store.decode_output(f.read())
+    except OSError:
+        start, text = 0, job.get("stdout") or ""
+    lines = text.rstrip().split("\n")
+    if start and len(lines) > 1:
+        lines = lines[1:]  # probably cut in half
+    lines = [_as_shown(line) for line in lines[-count:]]
+    return lines if any(lines) else []
+
+
+def _as_shown(line: str) -> str:
+    drawn = [part for part in line.split("\r") if part]
+    return ANSI_CODES.sub("", drawn[-1]) if drawn else ""
+
+
+def whole_log(job: Dict) -> Optional[Tuple[int, Iterator[bytes]]]:
+    """A job's log so far, as its size and its bytes in chunks; None if there isn't any.
+
+    Stops at the size it had when asked, so a running job's log that grows
+    meanwhile still matches its Content-Length.
+    """
+    try:
+        f = open(store.job_log_path(job["id"]), "rb")
+    except OSError:
+        data = (job.get("stdout") or "").encode()
+        return (len(data), iter([data])) if data else None
+    size = os.fstat(f.fileno()).st_size
+    if not size:
+        f.close()
+        return None
+
+    def chunks():
+        with f:
+            left = size
+            while left > 0:
+                data = f.read(min(CHUNK_BYTES, left))
+                if not data:
+                    return
+                left -= len(data)
+                yield data
+
+    return size, chunks()
 
 
 def is_finished(job: Optional[Dict]) -> bool:

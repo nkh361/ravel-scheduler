@@ -5,13 +5,14 @@ the top of a job's page.
 - ``state`` is the job's status (or ``removed``), for code;
 - ``label`` is a word or two for people, like "Waiting" or "Failed";
 - ``reason`` says why, and what to do next when there's something to do;
-- ``tone`` is ``waiting``, ``active``, ``good``, ``bad`` or ``neutral``, for colour.
+- ``tone`` is ``waiting``, ``active``, ``good``, ``bad`` or ``neutral``, for colour;
+- ``next_step``, for a failed job only, is what to try now.
 """
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
-from . import history, store
-from .history import at_time, by, format_duration
+from . import cmdline, history, recipes, store
+from .history import at_time, by, format_duration, since
 
 LABELS = {
     "queued": ("Waiting", "waiting"),
@@ -22,6 +23,8 @@ LABELS = {
     "stopped": ("Stopped", "neutral"),
     "canceled": ("Canceled", "neutral"),
 }
+
+NAME_CHARS = 60
 
 # Exit codes with a well-known meaning (see ravel/runner.py).
 COULD_NOT_START = 127
@@ -43,7 +46,19 @@ def explain(job: Dict, now: Optional[datetime] = None, daemon_running: Optional[
             f"An admin can restore it until {until.day} {until:%b}."
         )
         return {"state": "removed", "label": "Removed", "reason": f"{removed} {reason}".strip(), "tone": "neutral"}
-    return {"state": status, "label": label, "reason": reason, "tone": tone}
+    result = {"state": status, "label": label, "reason": reason, "tone": tone}
+    if status == "failed":
+        result["next_step"] = _next_step(job, events)
+    return result
+
+
+def job_name(job: Dict) -> str:
+    """What people call a job: its recipe's name, or the command it runs."""
+    if job.get("recipe"):
+        recipe = recipes.load_recipes().get(job["recipe"])
+        return recipe.name if recipe else job["recipe"]
+    text = cmdline.join(job["command"])
+    return text if len(text) <= NAME_CHARS else text[: NAME_CHARS - 1] + "…"
 
 
 # --- One reason per status ---------------------------------------------------
@@ -51,8 +66,7 @@ def explain(job: Dict, now: Optional[datetime] = None, daemon_running: Optional[
 def _queued(job: Dict, events: List[Dict], now: datetime, daemon_running: Optional[bool]) -> str:
     unfinished = [d for d in _deps(job) if d["status"] != "done"]
     if unfinished:
-        names = _list(f"job {d['id']} ({d['status']})" for d in unfinished)
-        return "It starts once " + (f"{names} finishes." if len(unfinished) == 1 else f"{names} have finished.")
+        return f"Waits for {_list(_dep_text(d) for d in unfinished)} to finish."
     if daemon_running is None:
         from .daemon import daemon_running as _running
 
@@ -68,7 +82,10 @@ def _queued(job: Dict, events: List[Dict], now: datetime, daemon_running: Option
     need = f" It needs {gpus} free GPU{'s' if gpus != 1 else ''}." if gpus else ""
     if ahead == 0:
         return f"It's next in line.{need}"
-    return f"{ahead} other job{'s are' if ahead != 1 else ' is'} ahead of it.{need}"
+    line = f"{ahead} job{'s are' if ahead != 1 else ' is'} ahead of it."
+    if not gpus:
+        return line
+    return f"Waiting for {'a free GPU' if gpus == 1 else f'{gpus} free GPUs'}: {line}"
 
 
 def _blocked(job: Dict, events: List[Dict], now: datetime, daemon_running: Optional[bool]) -> str:
@@ -77,7 +94,7 @@ def _blocked(job: Dict, events: List[Dict], now: datetime, daemon_running: Optio
     stuck = [d for d in _deps(job) if d["status"] in ("failed", "blocked", "stopped", "canceled")]
     if not stuck:
         return "A job it depends on didn't finish, so it can't run."
-    names = _list(f"job {d['id']} ({d['status']})" for d in stuck)
+    names = _list(_dep_text(d) for d in stuck)
     return f"It depends on {names}, so it can't run. Rerun {'that job' if len(stuck) == 1 else 'those jobs'}, then rerun this one."
 
 
@@ -85,7 +102,7 @@ def _running(job: Dict, events: List[Dict], now: datetime, daemon_running: Optio
     started = job.get("started_at")
     parts = []
     if started:
-        parts.append(f"Started {at_time(started, now)}, {format_duration(_seconds_since(started, now))} ago")
+        parts.append(f"Running for {format_duration(_seconds_since(started, now))}, since {since(started, now)}")
     else:
         parts.append("Starting")
     gpus = job.get("gpus_assigned") or []
@@ -133,6 +150,25 @@ def _failed(job: Dict, events: List[Dict], now: datetime, daemon_running: Option
     return why + _retry_note(events)
 
 
+def _next_step(job: Dict, events: List[Dict]) -> str:
+    retried = _last(events, history.RETRIED)
+    if retried:
+        return f"See how job {retried['detail'].get('new_job', '?')} goes before running this again."
+    stderr = job.get("stderr") or ""
+    code = job.get("returncode")
+    if stderr.startswith("timed out after"):
+        return "Run it again with a longer time limit, or give it less to do."
+    if stderr.startswith("lost:"):
+        return "Check whether its results are there. If not, run it again."
+    if code in (COULD_NOT_START, NOT_EXECUTABLE):
+        return "Fix the command, then run it again. If it came from a recipe, ask an admin to fix the recipe."
+    if code is not None and code < 0:
+        return "Run it again. If it's ended the same way, give it less to do at once so it needs less memory."
+    if code is not None:
+        return "Look for an error in the last lines of its log, fix the cause, then run it again."
+    return "Fix the problem above, then run it again."
+
+
 def _stopped(job: Dict, events: List[Dict], now: datetime, daemon_running: Optional[bool]) -> str:
     event = _last(events, history.STOPPED)
     if event:
@@ -168,8 +204,15 @@ def _deps(job: Dict) -> List[Dict]:
     deps = []
     for dep_id in store.get_job_deps(job["id"]):
         dep = store.get_job(dep_id)
-        deps.append({"id": dep_id, "status": dep["status"] if dep else "cleared"})
+        deps.append({"id": dep_id, "status": dep["status"] if dep else "cleared", "job": dep})
     return deps
+
+
+def _dep_text(dep: Dict) -> str:
+    """"Feature pipeline (job 1a2b3c4d, running)"."""
+    label = LABELS.get(dep["status"], (dep["status"], ""))[0].lower()
+    where = f"job {dep['id']}, {label}"
+    return f"{job_name(dep['job'])} ({where})" if dep["job"] else where
 
 
 def _last(events: List[Dict], action: str) -> Optional[Dict]:
