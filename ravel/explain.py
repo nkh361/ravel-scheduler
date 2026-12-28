@@ -11,7 +11,7 @@ the top of a job's page.
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
-from . import cmdline, gpu_limits, history, recipes, store
+from . import cmdline, gpu_limits, history, queue_order, recipes, store
 from .history import at_time, by, format_duration, since
 
 LABELS = {
@@ -101,7 +101,7 @@ def _queued(job: Dict, events: List[Dict], now: datetime, daemon_running: Option
 
 
 def _in_line(job: Dict, viewer: str) -> str:
-    spot = gpu_limits.queue().get(job["id"])
+    spot = queue_order.queue().get(job["id"])
     if spot and spot.hold:
         return gpu_limits.reason(spot.hold, viewer)
     ahead = spot.ahead if spot else 0
@@ -110,6 +110,8 @@ def _in_line(job: Dict, viewer: str) -> str:
     if ahead == 0:
         return f"It's next in line.{need}"
     line = f"{ahead} job{'s are' if ahead != 1 else ' is'} ahead of it."
+    if spot.passed:
+        line += " People with fewer running jobs go first."
     if not gpus:
         return line
     return f"Waiting for {'a free GPU' if gpus == 1 else f'{gpus} free GPUs'}: {line}"

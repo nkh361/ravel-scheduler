@@ -9,7 +9,7 @@ command line use the same class to say why a job waits, so they can't disagree.
 """
 from typing import Dict, List, NamedTuple, Optional
 
-from . import accounts, store
+from . import accounts
 
 
 class Hold(NamedTuple):
@@ -24,14 +24,6 @@ class Hold(NamedTuple):
     def for_good(self) -> bool:
         """It needs more than the whole limit, so waiting won't help."""
         return self.needs > self.limit
-
-
-class Spot(NamedTuple):
-    """A waiting job's place in line."""
-
-    index: int  # in the order the daemon looks at them
-    ahead: int  # jobs that can start before it; ones held by a limit don't count
-    hold: Optional[Hold]
 
 
 class Usage:
@@ -58,20 +50,6 @@ class Usage:
             return None
         used = self.used(job["owner"])
         return Hold(job["owner"], used, limit, needs) if used + needs > limit else None
-
-
-def queue() -> Dict[str, Spot]:
-    """Every job that's ready to run, by ID, with its place in line."""
-    running = store.list_jobs(["running"])
-    now = Usage(running)
-    later = Usage(running, now.limits)  # as it will be once the jobs ahead have started
-    spots, ahead = {}, 0
-    for index, job in enumerate(store.list_ready_jobs()):
-        spots[job["id"]] = Spot(index, ahead, now.hold(job))
-        if not later.hold(job):
-            later.add(job)
-            ahead += 1
-    return spots
 
 
 def request_problem(owner: str, gpus: int) -> Optional[str]:

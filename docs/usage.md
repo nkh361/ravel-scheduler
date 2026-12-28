@@ -77,6 +77,8 @@ This guide explains how to install and use Ravel from the CLI, including common 
 15. Validate a Ravelfile/jobs file:
    - `ravel validate Ravelfile`
 
+Which job starts next: higher priority always goes first. Among jobs of equal priority, the person with the fewest running jobs goes next, and if that's a tie, the job that has waited longest. So when one person queues a big sweep, others' jobs take turns with it instead of waiting for all of it. If you're the only one with jobs waiting, they run in the order you added them. This needs ravel to run more than one job at a time (`RAVEL_MAX_WORKERS`): with one, nobody has a job running when the next is picked, so it's always the oldest. The web UI and `ravel queue` list waiting jobs in this order.
+
 ## Sharing the web UI with your team
 The web UI is open to anyone on this computer while it listens only on `127.0.0.1` (the default). To let teammates in, it needs accounts:
 

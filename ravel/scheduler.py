@@ -1,6 +1,6 @@
 from typing import List, Optional
 
-from . import accounts
+from . import accounts, queue_order
 from .store import add_job as _add_job, list_jobs as _list_jobs
 from .utils import console
 
@@ -53,6 +53,9 @@ def list_jobs():
     if not queued and not running:
         console.print("[yellow]No jobs queued![/]")
         return
+    # In the order they'll start; ones waiting for another job come last.
+    spots = queue_order.queue()
+    queued.sort(key=lambda job: spots[job["id"]].index if job["id"] in spots else len(spots))
     for job in queued:
         console.print(
             f"[blue]QUEUED[/] {job['id']} ({job.get('owner') or '-'}) :: {_format_command(job['command'])}"

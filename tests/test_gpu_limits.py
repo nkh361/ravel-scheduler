@@ -159,7 +159,7 @@ def test_held_jobs_dont_count_as_ahead_of_others(machine, team):
     accounts.set_gpu_limit("maya", 1)
     _job()
     _schedule()
-    held = [_job() for _ in range(3)]
+    held = [_job(priority=1) for _ in range(3)]  # in front of sam, if they could start
     sams = _job("sam")
     assert _reason(sams, "sam").startswith("It's next in line")
     assert [j["id"] for j in joblist.job_list("sam", show="waiting")["jobs"]] == [*held, sams]

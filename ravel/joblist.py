@@ -7,7 +7,7 @@ one per job, because every open dashboard asks again every few seconds.
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
-from . import cmdline, explain, gpu_limits, recipes, store
+from . import cmdline, explain, gpu_limits, queue_order, recipes, store
 from .history import at_time, by, format_duration, since
 
 MINE = "mine"
@@ -81,7 +81,7 @@ def job_list(
     if show in FILTERS:
         found = [job for job in found if job["status"] in FILTERS[show]]
 
-    place = gpu_limits.queue()
+    place = queue_order.queue()
     jobs = _in_order(found, place)[:limit]
     for job in jobs:
         job["label"], job["tone"] = explain.LABELS.get(job["status"], (job["status"].capitalize(), "neutral"))
@@ -102,7 +102,7 @@ def _matches(job: Dict, words: List[str]) -> bool:
     return all(word in text for word in words)
 
 
-def _in_order(jobs: List[Dict], place: Dict[str, gpu_limits.Spot]) -> List[Dict]:
+def _in_order(jobs: List[Dict], place: Dict[str, queue_order.Spot]) -> List[Dict]:
     running = [j for j in jobs if j["status"] == "running"]
     waiting = [j for j in jobs if j["status"] == "queued"]
     ended = [j for j in jobs if j["status"] not in ("running", "queued")]
@@ -112,7 +112,7 @@ def _in_order(jobs: List[Dict], place: Dict[str, gpu_limits.Spot]) -> List[Dict]
     return running + waiting + ended
 
 
-def _note(job: Dict, place: Dict[str, gpu_limits.Spot], now: datetime, viewer: str) -> str:
+def _note(job: Dict, place: Dict[str, queue_order.Spot], now: datetime, viewer: str) -> str:
     """A few words on how a job is doing; its own page has the whole story."""
     status = job["status"]
     if status == "running":
