@@ -16,7 +16,7 @@ from ravel.store import (
     list_jobs,
     purge_removed_jobs,
 )
-from ravel_web import errors, logstream
+from ravel_web import docs, errors, logstream
 from ravel_web.auth import acting_actor, init_auth, job_owner
 
 
@@ -29,6 +29,7 @@ def create_app(require_sign_in: bool = False) -> Flask:
     app = Flask(__name__)
     init_auth(app, require_sign_in=require_sign_in)
     errors.init_errors(app)
+    docs.init_docs(app)
 
     @app.get("/")
     def index():
@@ -348,7 +349,7 @@ def create_app(require_sign_in: bool = False) -> Flask:
         answer = {
             "job": _serialize_job(get_job(job_id)),
             "summary": prepared.summary,
-            "message": f"Job {job_id} is queued.",
+            "message": f"Job {job_id} is in line to run.",
         }
         warning = _scheduler_problem()
         if warning:

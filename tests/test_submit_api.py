@@ -84,7 +84,7 @@ def test_recipe_job_is_queued(recipe_folder, work, _web_never_starts_a_real_daem
     assert response.status_code == 201
     data = response.get_json()
     job = store.get_job(data["job"]["id"])
-    assert data["message"] == f"Job {job['id']} is queued."
+    assert data["message"] == f"Job {job['id']} is in line to run."
     assert job["command"] == ["python3", "train.py", "--rows", "200", "--mode", "fast", "--tag", "exp1", "--out", work]
     assert job["cwd"] == work and job["gpus"] == 2 and job["timeout"] == 1800
     assert job["status"] == "queued" and job["owner"] == "cli"

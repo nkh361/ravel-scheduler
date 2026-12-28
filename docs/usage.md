@@ -2,6 +2,8 @@
 
 This guide explains how to install and use Ravel from the CLI, including common flags and daemon controls.
 
+The web UI has its own help pages, including a getting-started guide with pictures and an admin setup guide: run `ravel web` and open **Help** (`/docs`). You don't need to sign in to read them.
+
 ## Install
 1. Create and activate a virtual environment (recommended):
    - `python3 -m venv .venv`

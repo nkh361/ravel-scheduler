@@ -53,6 +53,7 @@ UNDO_REMOVE_SECONDS = 10  # for whoever removed their own job; admins have RESTO
 # The page shows Undo for all of that; a click at the last moment still has to get here.
 UNDO_SLACK_SECONDS = 0.9
 RESTORE_DAYS = 30
+MAX_WORKERS_META = "max_workers"  # how many jobs at once the scheduler last started with
 
 # Final statuses: the job won't run (again). Only these can be removed.
 FINISHED_STATUSES = ("done", "failed", "stopped", "canceled")

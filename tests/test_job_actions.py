@@ -145,7 +145,7 @@ def test_blocked_jobs_can_be_canceled_too():
     "setup, message",
     [
         ("running", "Job {id} has already started. Stop it instead."),
-        ("done", "Job {id} already finished (done), so there's nothing to cancel."),
+        ("done", "There's nothing to cancel in job {id}: it has already finished."),
         ("canceled", "Job {id} is already canceled."),
     ],
 )
@@ -248,7 +248,7 @@ def test_stopping_a_waiting_job_suggests_cancel(team):
     job_id = _job()
     response = _act(_client("maya"), job_id, "stop")
     assert response.status_code == 409
-    assert response.get_json()["error"] == f"Job {job_id} isn't running, it's queued. Cancel it instead."
+    assert response.get_json()["error"] == f"Job {job_id} isn't running: it's still waiting to start. Cancel it instead."
 
 
 # --- Remove and restore ----------------------------------------------------------------

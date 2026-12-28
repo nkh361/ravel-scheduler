@@ -150,6 +150,17 @@ No exception text or traceback goes into a page or an API answer. `ravel_web/err
 
 Outside the web server: a job the daemon can't run gets a plain reason (`daemon._why_not_run`) and its traceback goes to `daemon.log` under the job's ID. `runner.why_not_started` words what the job's log says when its program can't start. Recipe problems never quote the YAML library. A program's own output, tracebacks included, is shown as it is: that's the job's log.
 
+## Help pages
+The help at `/docs` is part of the web app, so it works offline and matches the installed version.
+
+1. `ravel_web/docs.py` lists the pages in order (`PAGES`); the sidebar and the Previous and Next links follow that order. Each page's text is `templates/docs/<slug>.html`; `templates/docs/_layout.html` puts the sidebar, "On this page" (from the page's `<h2 id>`s) and the links around it. To add a page, add both.
+2. Numbers in the text (password length, undo time, limits) come from the code through `_facts()`.
+3. Anyone who can reach ravel can read it without signing in, so nothing about the machine, its people or its jobs may go in it.
+4. The pictures are in `static/docs/`. When a page they show changes, take them again, with made-up names and no real paths. `tests/test_docs_pages.py` checks links, pictures and page order, not whether a picture is up to date.
+5. Every page includes `templates/_header.html`, the bar with the menu and Sign out.
+
+`tests/test_every_endpoint.py` lists every address the web app answers and who may use it. A new endpoint fails it until it's added there.
+
 ## Live Log Files
 While a job is running, its stdout and stderr are written in real time to `~/.ravel/logs/<job_id>.log` (both streams are merged into one file). This powers `ravel tail --follow`.
 

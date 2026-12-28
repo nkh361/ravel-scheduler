@@ -1,0 +1,27 @@
+<p class="lead">ravel runs your jobs on a shared machine, one after another, so nobody has to ask who's using the GPUs.</p>
+<p>You fill in a short form and press <strong>Run</strong>. ravel puts your job in line, starts it when there's room, and keeps its log. You can close the browser; the job carries on.</p>
+
+<h2 id="where-to-start">Where to start</h2>
+<ul>
+  <li><strong>Someone sent you an invite link?</strong> Go to <a href="/docs/first-job">Start your first job</a>.</li>
+  <li><strong>Your job isn't starting?</strong> See <a href="/docs/waiting">Why is my job waiting?</a></li>
+  <li><strong>You run the machine?</strong> Go to <a href="/docs/setup">Set up ravel for your team</a>.</li>
+</ul>
+
+<h2 id="words">Words you'll see</h2>
+<div class="table"><table>
+  <thead><tr><th scope="col">Word</th><th scope="col">What it means</th></tr></thead>
+  <tbody>
+    <tr><td>Job</td><td>One run of a program, with its own page and log.</td></tr>
+    <tr><td>Recipe</td><td>A ready-made job. You fill in a form instead of typing a command. Admins write them.</td></tr>
+    <tr><td>Member</td><td>Can start recipes and manage their own jobs.</td></tr>
+    <tr><td>Power user</td><td>A member who can also type their own commands.</td></tr>
+    <tr><td>Admin</td><td>Can invite people, set GPU limits and manage everyone's jobs.</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="all-pages">All pages</h2>
+<ul class="page-list">
+  {% for page in pages[1:] %}<li><a href="/docs/{{ page.slug }}">{{ page.title }}</a><span>{{ page.summary }}</span></li>
+  {% endfor %}
+</ul>

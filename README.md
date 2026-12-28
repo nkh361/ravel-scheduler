@@ -20,6 +20,8 @@ Fast, local GPU scheduler with a shared, cross-terminal job queue and daemon.
    - `RAVEL_BUILD_DEPS=1 ./build.sh`
 
 ## Web UI Tutorial
+The web UI has its own help pages: open **Help** at the top of any page, or `/docs`. They cover starting a first job (with pictures), why a job waits, setting ravel up for a team, recipes, GPU limits and fixing problems.
+
 1. Start the daemon (if it is not running):
    - `ravel daemon start`
 2. Launch the web UI:

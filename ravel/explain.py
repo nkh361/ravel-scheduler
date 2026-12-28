@@ -106,6 +106,9 @@ def _in_line(job: Dict, viewer: str) -> str:
         return gpu_limits.reason(spot.hold, viewer)
     ahead = spot.ahead if spot else 0
     gpus = job.get("gpus") or 0
+    full = _all_slots_busy() if ahead == 0 else ""
+    if full:
+        return f"It's next in line. {full}"
     need = f" It needs {gpus} free GPU{'s' if gpus != 1 else ''}." if gpus else ""
     if ahead == 0:
         return f"It's next in line.{need}"
@@ -115,6 +118,19 @@ def _in_line(job: Dict, viewer: str) -> str:
     if not gpus:
         return line
     return f"Waiting for {'a free GPU' if gpus == 1 else f'{gpus} free GPUs'}: {line}"
+
+
+def _all_slots_busy() -> str:
+    """Said when as many jobs run as the scheduler allows: free GPUs don't help then."""
+    try:
+        most = int(store.get_meta(store.MAX_WORKERS_META) or 0)
+    except ValueError:
+        return ""
+    if not most or len(store.list_jobs(["running"])) < most:
+        return ""
+    if most == 1:
+        return "ravel runs one job at a time here, so it waits for the running job to end."
+    return f"ravel runs up to {most} jobs at a time here, so it waits for one of them to end."
 
 
 def _blocked(job: Dict, events: List[Dict], now: datetime, daemon_running: Optional[bool]) -> str:

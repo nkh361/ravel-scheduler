@@ -1,0 +1,33 @@
+{# The bar at the top of every page. Set `here` to jobs, new, people or help to mark the current one. #}
+<style>
+  .site-header { display: flex; flex-wrap: wrap; gap: 10px 24px; align-items: center; justify-content: space-between; padding: 12px 24px; border-bottom: 1px solid #232a3a; }
+  .site-header .brand { font-weight: 700; letter-spacing: 1px; color: #a0a7b4; text-decoration: none; margin-right: 12px; }
+  .site-header nav, .site-header .account { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin: 0; }
+  .site-header nav a { color: #a0a7b4; text-decoration: none; padding: 8px 12px; border-radius: 8px; }
+  .site-header nav a:hover { color: #e6e6e6; background: #1a202b; }
+  .site-header nav a[aria-current] { color: #e6e6e6; background: rgba(69, 192, 165, 0.14); }
+  .site-header .account { gap: 12px; color: #a0a7b4; font-size: 14px; }
+  .site-header .account strong { color: #e6e6e6; }
+  .site-header .account button { font: inherit; color: #e6e6e6; background: none; border: 1px solid #2a3346; border-radius: 8px; padding: 6px 14px; min-height: 40px; cursor: pointer; }
+  @media (max-width: 700px) { .site-header { padding: 10px 14px; } .site-header .brand { margin-right: 2px; } .site-header nav { gap: 2px; } .site-header nav a { padding: 8px; } }
+</style>
+<header class="site-header">
+  <nav aria-label="Main">
+    <a class="brand" href="/">RAVEL</a>
+    {% if not needs_sign_in %}
+    <a href="/"{% if here == "jobs" %} aria-current="page"{% endif %}>Jobs</a>
+    <a href="/new"{% if here == "new" %} aria-current="page"{% endif %}>New job</a>
+    {% if actor and actor.role == "admin" %}<a href="/people"{% if here == "people" %} aria-current="page"{% endif %}>People</a>{% endif %}
+    {% else %}
+    <a href="/login">Sign in</a>
+    {% endif %}
+    <a href="/docs"{% if here == "help" %} aria-current="page"{% endif %}>Help</a>
+  </nav>
+  {% if actor %}
+  <form class="account" method="post" action="{{ url_for('logout') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+    <span>Signed in as <strong>{{ actor.username }}</strong> ({{ actor.role_label }})</span>
+    <button type="submit">Sign out</button>
+  </form>
+  {% endif %}
+</header>

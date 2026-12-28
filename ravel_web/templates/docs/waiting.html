@@ -1,0 +1,29 @@
+{% from "docs/_parts.html" import shot, note %}
+<p class="lead">Open the job's page: the line under <strong>Waiting</strong> gives the reason. Usually there's nothing to do, and it starts by itself.</p>
+{{ shot("job-waiting.png", "A waiting job's page, saying in a sentence why it hasn't started.") }}
+
+<h2 id="reasons">What each reason means</h2>
+<div class="table"><table>
+  <thead><tr><th scope="col">The page says</th><th scope="col">What's happening</th><th scope="col">What you can do</th></tr></thead>
+  <tbody>
+    <tr><td>Waiting for a free GPU: 2 jobs are ahead of it.</td><td>The jobs ahead of yours go first.</td><td>Wait. If it's urgent, see <a href="#priority">priority</a>.</td></tr>
+    <tr><td>It's next in line. ravel runs one job at a time here.</td><td>As many jobs are running as the machine is set up for, even if a GPU is free.</td><td>Wait. Admins can <a href="/docs/setup#how-many">allow more at once</a>.</td></tr>
+    <tr><td>It's next in line. It needs 1 free GPU.</td><td>It starts as soon as there's room. A GPU that a program outside ravel is using doesn't count as free.</td><td>Wait. If the machine looks idle and it still doesn't start, tell your admin.</td></tr>
+    <tr><td>You're using 2 of your 2 GPUs.</td><td>You've reached the GPU limit your admin set for you. Your next job starts when one of yours ends.</td><td>Wait, stop one of your jobs, or ask your admin for a higher limit.</td></tr>
+    <tr><td>Waits for another job to finish.</td><td>It was set up to run after that job.</td><td>Follow the link to that job.</td></tr>
+    <tr><td>ravel's scheduler isn't running.</td><td>Nothing starts until it's back.</td><td>Tell your admin. Starting any job from the web page also starts it.</td></tr>
+  </tbody>
+</table></div>
+<p><strong>Can't run</strong> is different: a job this one depends on didn't finish, so it will never start. Run that job again, then this one.</p>
+
+<h2 id="order">Who goes next</h2>
+<ol>
+  <li>Higher priority always goes first.</li>
+  <li>At the same priority, the person with the fewest running jobs goes next.</li>
+  <li>If that's a tie, it's the person whose last job started longest ago.</li>
+</ol>
+<p>So people take turns. If a teammate adds 50 jobs and you add one, you don't wait for all 50. Your own jobs run in the order you added them.</p>
+
+<h2 id="priority">Priority</h2>
+<p>Priority is under <strong>More options</strong> on the form. 0 is normal, and higher numbers go first. Members can choose up to {{ max_priority }}; power users and admins can go higher. Priority never interrupts a job that's already running.</p>
+{% call note("Need it sooner?") %}You can't change the priority of a job that's already waiting. Cancel it, press Run again and set a higher one.{% endcall %}

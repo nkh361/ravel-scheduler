@@ -40,7 +40,7 @@ SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 # Endpoints anyone may open without signing in. The invite/reset link page is
 # authorised by the secret in its own URL, so it also skips the CSRF check.
-OPEN_ENDPOINTS = {"login", "account_link", "static"}
+OPEN_ENDPOINTS = {"login", "account_link", "static", "docs_page"}
 NO_CSRF_ENDPOINTS = {"account_link"}
 
 EXPIRED_FORM_MESSAGE = "This page was open for a while, so please try again."
@@ -80,7 +80,8 @@ def init_auth(app: Flask, require_sign_in: bool = False) -> None:
 
     @app.context_processor
     def _template_globals():
-        return {"actor": g.get("actor"), "csrf_token": csrf_token()}
+        actor = g.get("actor")
+        return {"actor": actor, "csrf_token": csrf_token(), "needs_sign_in": _signed_out(actor)}
 
     @app.route("/login", methods=["GET", "POST"])
     def login():
@@ -123,6 +124,15 @@ def sign_in_required() -> bool:
     from flask import current_app
 
     return bool(current_app.config.get("RAVEL_REQUIRE_SIGN_IN")) or accounts.accounts_exist()
+
+
+def _signed_out(actor: Optional[dict]) -> bool:
+    if actor is not None:
+        return False
+    try:
+        return sign_in_required()
+    except Exception:
+        return True  # an error page is being shown because the database can't be read
 
 
 def acting_actor() -> Optional[dict]:
