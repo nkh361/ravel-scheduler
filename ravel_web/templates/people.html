@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="csrf-token" content="{{ csrf_token }}" />
+    <title>People · Ravel</title>
+    <style>
+      :root { --panel: #151a22; --field: #0f141c; --text: #e6e6e6; --muted: #a0a7b4; --accent: #45c0a5; --warn: #f5c84b; --fail: #f26b6b; --line: #232a3a; --edge: #2a3346; }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        font-size: 16px;
+        line-height: 1.5;
+        background: radial-gradient(80% 60% at 10% 10%, #1b2230 0%, #0f1115 60%);
+        color: var(--text);
+        min-height: 100vh;
+      }
+      header { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; padding: 16px 24px; border-bottom: 1px solid var(--line); }
+      .brand { font-weight: 700; letter-spacing: 1px; color: var(--muted); }
+      nav { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+      a { color: var(--accent); }
+      main { max-width: 960px; margin: 0 auto; padding: 24px; }
+      h1 { font-size: 26px; margin: 0 0 4px; }
+      .intro { color: var(--muted); margin: 0 0 16px; max-width: 680px; }
+      .muted { color: var(--muted); font-size: 14px; }
+      [hidden] { display: none !important; }
+      :focus-visible { outline: 3px solid rgba(69, 192, 165, 0.5); outline-offset: 2px; }
+      .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px 24px; margin: 0 0 16px; box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25); }
+      code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; }
+      .message { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; border: 1px solid var(--accent); border-radius: 8px; padding: 10px 14px; margin: 0 0 16px; overflow-wrap: anywhere; }
+      .message.bad { border-color: var(--fail); }
+      .message p { margin: 0; }
+      table { width: 100%; border-collapse: collapse; }
+      th, td { text-align: left; vertical-align: middle; padding: 12px 12px 12px 0; border-bottom: 1px solid var(--line); }
+      th { color: var(--muted); font-weight: 600; font-size: 14px; }
+      td:first-child { overflow-wrap: anywhere; }
+      td .muted { display: block; }
+      form { display: flex; gap: 8px; margin: 0; }
+      input { font: inherit; color: var(--text); background: var(--field); border: 1px solid var(--edge); border-radius: 8px; padding: 8px 12px; min-height: 44px; width: 110px; }
+      input[aria-invalid="true"] { border-color: var(--fail); }
+      .field-error { color: var(--fail); font-size: 14px; margin: 6px 0 0; }
+      .field-error:empty { display: none; }
+      .button { font: inherit; color: var(--text); background: none; border: 1px solid var(--edge); border-radius: 8px; padding: 8px 16px; min-height: 44px; cursor: pointer; }
+      @media (max-width: 700px) {
+        header, main { padding: 14px; }
+        .panel { padding: 16px; }
+        thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+        table, tbody, tr, td { display: block; width: auto; }
+        tr { border-bottom: 1px solid var(--line); padding: 12px 0; }
+        td { border: 0; padding: 0 0 8px; }
+        td[data-name]::before { content: attr(data-name) " "; color: var(--muted); font-size: 14px; }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <span class="brand">RAVEL</span>
+      <nav aria-label="Main">
+        <a href="/">Dashboard</a>
+        <a href="/new">New job</a>
+        <a href="/people" aria-current="page">People</a>
+        {% if actor %}<span class="muted">Signed in as <strong>{{ actor.username }}</strong></span>{% endif %}
+      </nav>
+    </header>
+
+    <main>
+      <h1>People</h1>
+      <p class="intro">
+        A GPU limit is the most GPUs one person's running jobs can use at the same time. Their other jobs
+        wait, and start by themselves as GPUs are given back. Leave it empty for no limit.
+        {% if gpu_count %}This machine has {{ gpu_count }} GPU{{ "" if gpu_count == 1 else "s" }}.{% endif %}
+      </p>
+      <div class="message" id="message" role="status" hidden><p id="message-text"></p><button type="button" class="button" id="undo" hidden>Undo</button></div>
+      <section class="panel" aria-label="People">
+        <p id="empty">Loading…</p>
+        <table id="table" hidden>
+          <thead><tr><th scope="col">Person</th><th scope="col">Using now</th><th scope="col">GPU limit</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </section>
+      <p class="muted">To invite someone, run <code>ravel user invite their-name</code> on the machine ravel runs on.</p>
+    </main>
+
+    <script>
+      const POLL_MS = 5000;
+      const UNREACHABLE = "ravel can't be reached. Check your connection, then try again.";
+      const $ = (id) => document.getElementById(id);
+      const rows = new Map(); // username -> {using, input, error, limit}
+      let undo = null;
+      let offline = false;
+
+      async function api(method, url, body) {
+        const response = await fetch(url, {
+          method,
+          credentials: "same-origin",
+          headers: body ? { "Content-Type": "application/json", "X-CSRF-Token": document.querySelector('meta[name="csrf-token"]').content } : {},
+          body: body && JSON.stringify(body),
+        });
+        if (response.status === 401) {
+          window.location = "/login?next=/people";
+          throw new Error("signed out");
+        }
+        const data = await response.json().catch(() => ({}));
+        return { ok: response.ok, data };
+      }
+
+      function say(text, { bad = false, undoWith = null } = {}) {
+        $("message").className = bad ? "message bad" : "message";
+        $("message").hidden = !text;
+        $("message-text").textContent = text;
+        undo = undoWith;
+        $("undo").hidden = !undoWith;
+        offline = false;
+      }
+
+      const gpus = (n) => `${n} GPU${n === 1 ? "" : "s"}`;
+      const shown = (limit) => (limit === null ? "" : String(limit));
+
+      // Names come from other people: textContent only.
+      function addRow(person) {
+        const row = document.createElement("tr");
+        const who = document.createElement("td");
+        const name = document.createElement("strong");
+        name.textContent = person.username;
+        const about = document.createElement("span");
+        about.className = "muted";
+        who.append(name, about);
+        const using = document.createElement("td");
+        using.dataset.name = "Using now:";
+        const cell = document.createElement("td");
+        const form = document.createElement("form");
+        form.noValidate = true;
+        const input = document.createElement("input");
+        Object.assign(input, { type: "text", inputMode: "numeric", placeholder: "No limit", autocomplete: "off", id: `limit-${person.username}` });
+        input.setAttribute("aria-label", `GPU limit for ${person.username}`);
+        input.setAttribute("aria-describedby", `error-${person.username}`);
+        const save = document.createElement("button");
+        save.className = "button";
+        save.textContent = "Save";
+        save.setAttribute("aria-label", `Save ${person.username}'s GPU limit`);
+        const error = document.createElement("p");
+        error.className = "field-error";
+        error.id = `error-${person.username}`;
+        form.append(input, save);
+        cell.append(form, error);
+        row.append(who, using, cell);
+        $("rows").append(row);
+        const entry = { about, using, input, error, limit: person.limit };
+        input.value = shown(person.limit);
+        form.addEventListener("submit", (event) => { event.preventDefault(); saveLimit(person.username, input.value, true); });
+        rows.set(person.username, entry);
+        return entry;
+      }
+
+      function render(people) {
+        $("empty").hidden = people.length > 0;
+        $("table").hidden = !people.length;
+        if (!people.length) $("empty").textContent = "There are no accounts yet, so every job is yours and can use every GPU. People you invite show here.";
+        for (const person of people) {
+          const entry = rows.get(person.username) || addRow(person);
+          entry.about.textContent = `${person.role}, ${person.status}`;
+          entry.using.textContent = person.using ? gpus(person.using) : "No GPUs";
+          // Don't change a box someone is typing in or hasn't saved.
+          if (document.activeElement !== entry.input && entry.input.value.trim() === shown(entry.limit)) entry.input.value = shown(person.limit);
+          entry.limit = person.limit;
+        }
+      }
+
+      async function saveLimit(username, limit, canUndo) {
+        const entry = rows.get(username);
+        const before = entry.limit;
+        entry.error.textContent = "";
+        entry.input.removeAttribute("aria-invalid");
+        try {
+          const { ok, data } = await api("POST", `/api/people/${encodeURIComponent(username)}/gpu-limit`, { limit });
+          if (!ok) {
+            entry.error.textContent = data.error || UNREACHABLE;
+            entry.input.setAttribute("aria-invalid", "true");
+            entry.input.focus();
+            return;
+          }
+          entry.limit = data.limit;
+          entry.input.value = shown(data.limit);
+          say(data.message, { undoWith: canUndo && before !== data.limit ? () => saveLimit(username, shown(before), false) : null });
+        } catch (e) {
+          if (e.message !== "signed out") entry.error.textContent = UNREACHABLE;
+        }
+      }
+
+      async function load() {
+        try {
+          const { ok, data } = await api("GET", "/api/people");
+          if (!ok) throw Object.assign(new Error("refused"), { said: data.error });
+          render(data.people);
+          if (offline) say("");
+        } catch (e) {
+          if (e.message === "signed out") return;
+          say(e.said || "ravel can't be reached, so this page may be out of date. It keeps trying.", { bad: true });
+          offline = true;
+        }
+        setTimeout(load, POLL_MS);
+      }
+
+      $("undo").addEventListener("click", () => { if (undo) undo(); });
+      load();
+    </script>
+  </body>
+</html>

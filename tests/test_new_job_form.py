@@ -229,6 +229,7 @@ def test_members_get_recipes_only_and_a_priority_cap(team):
         "max_priority": 5,
         "default_gpus": 1,
         "default_time_limit": 86400,
+        "gpu_limit": None,
         "rerun": None,
     }
 

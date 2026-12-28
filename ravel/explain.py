@@ -11,7 +11,7 @@ the top of a job's page.
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
-from . import cmdline, history, recipes, store
+from . import cmdline, gpu_limits, history, recipes, store
 from .history import at_time, by, format_duration, since
 
 LABELS = {
@@ -36,13 +36,16 @@ NOT_EXECUTABLE = 126
 SIGNAL_NAMES = {2: "an interrupt (SIGINT)", 9: "SIGKILL", 15: "SIGTERM", 6: "SIGABRT", 11: "a crash (SIGSEGV)"}
 
 
-def explain(job: Dict, now: Optional[datetime] = None, daemon_running: Optional[bool] = None) -> Dict:
-    """``daemon_running`` is looked up when not given; it matters only for waiting jobs."""
+def explain(job: Dict, now: Optional[datetime] = None, daemon_running: Optional[bool] = None, viewer: str = "") -> Dict:
+    """``viewer`` is who will read it, to say "you" to a job's own owner.
+    ``daemon_running`` is looked up when not given; it matters only for waiting jobs."""
     now = now or datetime.now()
     status = job["status"]
     label, tone = LABELS.get(status, (status.capitalize(), "neutral"))
     events = store.list_job_events(job["id"])
     reason = _REASONS.get(status, lambda j, e, n, d: "")(job, events, now, daemon_running)
+    if status == "queued" and not reason:
+        reason = _in_line(job, viewer)
     if job.get("removed_at"):
         until = datetime.fromisoformat(job["removed_at"]) + timedelta(days=store.RESTORE_DAYS)
         removed = (
@@ -94,8 +97,14 @@ def _queued(job: Dict, events: List[Dict], now: datetime, daemon_running: Option
             "ravel's scheduler isn't running, so nothing will start. Start it with "
             "`ravel daemon start`, or submit a job from the web page, which starts it."
         )
-    ready = [j["id"] for j in store.list_ready_jobs()]
-    ahead = ready.index(job["id"]) if job["id"] in ready else 0
+    return ""  # it's in line: see _in_line
+
+
+def _in_line(job: Dict, viewer: str) -> str:
+    spot = gpu_limits.queue().get(job["id"])
+    if spot and spot.hold:
+        return gpu_limits.reason(spot.hold, viewer)
+    ahead = spot.ahead if spot else 0
     gpus = job.get("gpus") or 0
     need = f" It needs {gpus} free GPU{'s' if gpus != 1 else ''}." if gpus else ""
     if ahead == 0:

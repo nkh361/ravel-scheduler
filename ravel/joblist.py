@@ -7,7 +7,7 @@ one per job, because every open dashboard asks again every few seconds.
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
-from . import cmdline, explain, recipes, store
+from . import cmdline, explain, gpu_limits, recipes, store
 from .history import at_time, by, format_duration, since
 
 MINE = "mine"
@@ -81,11 +81,11 @@ def job_list(
     if show in FILTERS:
         found = [job for job in found if job["status"] in FILTERS[show]]
 
-    place = {job["id"]: index for index, job in enumerate(store.list_ready_jobs())}
+    place = gpu_limits.queue()
     jobs = _in_order(found, place)[:limit]
     for job in jobs:
         job["label"], job["tone"] = explain.LABELS.get(job["status"], (job["status"].capitalize(), "neutral"))
-        job["note"] = _note(job, place, now)
+        job["note"] = _note(job, place, now, username)
         job["added"] = since(job["created_at"], now)
     return {"jobs": jobs, "total": len(found), "counts": counts}
 
@@ -102,17 +102,17 @@ def _matches(job: Dict, words: List[str]) -> bool:
     return all(word in text for word in words)
 
 
-def _in_order(jobs: List[Dict], place: Dict[str, int]) -> List[Dict]:
+def _in_order(jobs: List[Dict], place: Dict[str, gpu_limits.Spot]) -> List[Dict]:
     running = [j for j in jobs if j["status"] == "running"]
     waiting = [j for j in jobs if j["status"] == "queued"]
     ended = [j for j in jobs if j["status"] not in ("running", "queued")]
     running.sort(key=lambda j: j.get("started_at") or "", reverse=True)
-    waiting.sort(key=lambda j: place.get(j["id"], len(place)))
+    waiting.sort(key=lambda j: place[j["id"]].index if j["id"] in place else len(place))
     ended.sort(key=lambda j: j.get("finished_at") or j.get("canceled_at") or j["created_at"], reverse=True)
     return running + waiting + ended
 
 
-def _note(job: Dict, place: Dict[str, int], now: datetime) -> str:
+def _note(job: Dict, place: Dict[str, gpu_limits.Spot], now: datetime, viewer: str) -> str:
     """A few words on how a job is doing; its own page has the whole story."""
     status = job["status"]
     if status == "running":
@@ -120,7 +120,10 @@ def _note(job: Dict, place: Dict[str, int], now: datetime) -> str:
     if status == "queued":
         if job["id"] not in place:
             return "for another job to finish"
-        ahead = place[job["id"]]
+        spot = place[job["id"]]
+        if spot.hold:
+            return gpu_limits.short_reason(spot.hold, viewer)
+        ahead = spot.ahead
         return f"{ahead} job{'s' if ahead != 1 else ''} ahead of it" if ahead else "next in line"
     if status == "blocked":
         return "a job it depends on didn't finish"

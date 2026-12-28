@@ -163,6 +163,7 @@
       {% if actor %}
       <form class="account" method="post" action="{{ url_for('logout') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        {% if actor.role == "admin" %}<a href="/people">People</a>{% endif %}
         <span>Signed in as <strong>{{ actor.username }}</strong> ({{ actor.role_label }})</span>
         <button type="submit" class="button">Sign out</button>
       </form>

@@ -166,6 +166,8 @@ If `nvidia-smi` isn't installed (for example on macOS or a CPU-only server), or 
 
 When a job starts, the daemon restricts it to its assigned GPUs by setting `CUDA_VISIBLE_DEVICES` (read by CUDA, PyTorch, TensorFlow and JAX) and `NVIDIA_VISIBLE_DEVICES` (read by the NVIDIA container runtime) to the assigned indices. It also sets `CUDA_DEVICE_ORDER=PCI_BUS_ID` so CUDA numbers GPUs the same way `nvidia-smi` does. Inside the job, the assigned GPUs appear renumbered from 0 (for example, a job assigned GPU 2 sees it as `cuda:0`). A job with `gpus=0` gets an empty `CUDA_VISIBLE_DEVICES` and sees no GPUs.
 
+Per-person limits (`ravel/gpu_limits.py`): `users.gpu_limit` (schema 12, `NULL` for none) is the most GPUs an account's running jobs may hold. `run_once` skips a job when its owner's running GPUs plus its own would go over, and carries on down the line; skipped jobs don't use up the few it tries each round, so one person's long queue can't block the rest. Owners without an account (`cli`, `earlier jobs`) have no limit, and jobs with `gpus=0` are never held. `gpu_limits.queue()` gives each waiting job its place in line, not counting jobs held ahead of it, and the reason it's held, for `explain.py` and `joblist.py`. A job that needs more than its owner's whole limit is refused when it's submitted, on the web and the command line. Admins read and set limits with `GET /api/people` and `POST /api/people/<username>/gpu-limit` (`{"limit": 2}` or `null`), the `/people` page, or `ravel user gpu-limit`.
+
 ## Daemon Behavior
 The daemon is started with `start_new_session=True` so it is detached from the terminal. It persists until stopped with `ravel daemon stop`.
 

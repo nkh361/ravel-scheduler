@@ -89,6 +89,12 @@ The web UI is open to anyone on this computer while it listens only on `127.0.0.
    - The link uses the address the web UI last started on. Use `--url http://gpu-box:8000` (or set `RAVEL_WEB_URL`) to give a different one.
 3. See everyone and their status: `ravel user list`.
 4. Someone forgot their password: `ravel user reset-password maya` turns their old password off straight away and prints a new link for them.
+5. Keep one person from taking every GPU: `ravel user gpu-limit maya 2`, or set it on the **People** page, which admins see in the web UI.
+   - Nobody has a limit until you set one, admins included, so if you're the only one using ravel you can use every GPU.
+   - A limit counts the GPUs a person's running jobs hold. Their next job waits, even if other GPUs are free, and its page says why ("You're using 2 of your 2 GPUs"). Other people's jobs go past it.
+   - Lowering a limit doesn't stop running jobs. `0` allows only jobs that need no GPU.
+   - `ravel user gpu-limit maya` shows it, and `ravel user gpu-limit maya none` takes it away.
+   - Jobs from the command line count too, if your login name on the machine has an account.
 
 Anyone with a shell on this machine can run these commands, so they're meant for a trusted team.
 

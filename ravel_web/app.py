@@ -4,7 +4,7 @@ from typing import Optional
 from flask import Flask, Response, jsonify, make_response, render_template, request
 import psutil
 
-from ravel import accounts, actions, explain, history, joblist, jobspec, permissions, recipes
+from ravel import accounts, actions, explain, gpu_limits, history, joblist, jobspec, permissions, recipes
 from ravel.daemon import daemon_running, start_daemon
 from ravel.store import (
     RESTORE_DAYS,
@@ -13,6 +13,7 @@ from ravel.store import (
     count_jobs_by_status,
     get_job,
     get_job_deps,
+    list_jobs,
     purge_removed_jobs,
 )
 from ravel_web import errors, logstream
@@ -52,10 +53,57 @@ def create_app(require_sign_in: bool = False) -> Flask:
                 "max_priority": permissions.MEMBER_MAX_PRIORITY if role == accounts.MEMBER else None,
                 "default_gpus": 1,
                 "default_time_limit": jobspec.DEFAULT_TIME_LIMIT,
+                "gpu_limit": accounts.gpu_limits().get(job_owner().lower()),
                 "rerun": request.args.get("rerun") or None,
             },
             recipe_help=_recipe_help(actor),
         )
+
+    @app.get("/people")
+    def people_page():
+        """Everyone's account and GPU limit, for admins."""
+        if (acting_actor() or {}).get("role") != accounts.ADMIN:
+            return errors.error_response("Only admins can open this page", ADMINS_ONLY_MESSAGE, 403)
+        return render_template("people.html", gpu_count=len(_gpu_stats()))
+
+    @app.get("/api/people")
+    def people():
+        """Every account with its GPU limit (``null`` for none) and how many GPUs
+        its running jobs hold now. Admins only."""
+        if (acting_actor() or {}).get("role") != accounts.ADMIN:
+            return _error(ADMINS_ONLY_MESSAGE, 403)
+        usage = gpu_limits.Usage(list_jobs(["running"]))
+        return jsonify({"people": [
+            {
+                "username": user["username"],
+                "role": user["role_label"],
+                "status": accounts.describe_status(user),
+                "limit": user["gpu_limit"],
+                "using": usage.used(user["username"]),
+            }
+            for user in accounts.list_users()
+        ]})
+
+    @app.post("/api/people/<username>/gpu-limit")
+    def set_gpu_limit(username: str):
+        """``{"limit": 2}``, or ``null`` or "" for no limit. Admins only. Takes
+        effect for the next job to start; running jobs carry on."""
+        if (acting_actor() or {}).get("role") != accounts.ADMIN:
+            return _error(ADMINS_ONLY_MESSAGE, 403)
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or "limit" not in body:
+            return _error("Send the limit as JSON, like {\"limit\": 2}, or null for no limit.", 400)
+        if not accounts.get_user(username):
+            return _error(f"There's no account called {username}. It may have been removed.", 404)
+        try:
+            user = accounts.set_gpu_limit(username, body["limit"])
+        except accounts.AccountError as exc:
+            return _error(str(exc), 400)
+        message = accounts.describe_gpu_limit(user)
+        using = gpu_limits.Usage(list_jobs(["running"])).used(username)
+        if user["gpu_limit"] is not None and using > user["gpu_limit"]:
+            message += f" Jobs using {gpu_limits.count(using)} are already running, and they'll finish as usual."
+        return jsonify({"username": user["username"], "limit": user["gpu_limit"], "message": message})
 
     @app.get("/jobs/<job_id>")
     def job_page(job_id: str):
@@ -180,7 +228,7 @@ def create_app(require_sign_in: bool = False) -> Flask:
         return jsonify(
             {
                 "job": _serialize_job_detail(job),
-                "status": explain.explain(job),
+                "status": explain.explain(job, viewer=job_owner()),
                 "history": history.job_history(job_id),
                 "actions": can,
                 "why_not": _why_not(actor, job),
@@ -368,6 +416,9 @@ def create_app(require_sign_in: bool = False) -> Flask:
     return app
 
 
+ADMINS_ONLY_MESSAGE = "Only admins can see and change GPU limits. Ask your admin if you need more GPUs."
+
+
 class _Prepared:
     """A start request, checked: a ``refusal`` response, or ``errors`` (per
     field), or the ``spec`` for add_job with its ``summary``."""
@@ -419,6 +470,9 @@ def _prepare_start(body) -> _Prepared:
     problem = permissions.priority_problem(actor, priority) if priority is not None else None
     if problem:
         errors.append({"field": jobspec.PRIORITY, "message": problem})
+    problem = gpu_limits.request_problem(job_owner(), spec["gpus"]) if spec else None
+    if problem:
+        errors.append({"field": jobspec.GPUS, "message": problem})
     if errors:
         return _Prepared(errors=errors, rerun_of=rerun_of)
     return _Prepared(spec=spec, summary=jobspec.summarize(spec, recipe_name), rerun_of=rerun_of)

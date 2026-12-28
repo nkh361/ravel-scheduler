@@ -10,7 +10,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
 from typing import Mapping, Optional
 
-from . import explain, history, procs, runner
+from . import explain, gpu_limits, history, procs, runner
 from .store import (
     CLI_OWNER,
     RAVEL_ACTOR,
@@ -160,9 +160,17 @@ def run_once(
     running_by_tag = _count_running_by_memory_tag(running)
     reserved_gpus = _reserved_gpus(running)
 
-    for job in list_ready_jobs(limit=slots * 2 or 1):
-        if slots <= 0:
+    usage = gpu_limits.Usage(running)
+    # Try only the first few jobs in line. Ones held back by their owner's GPU
+    # limit don't count, or a long queue of them would block everyone behind.
+    tries = slots * 2
+
+    for job in list_ready_jobs(limit=None if usage.limits else tries):
+        if slots <= 0 or tries <= 0:
             break
+        if usage.hold(job):
+            continue
+        tries -= 1
         if not _memory_tag_available(job.get("memory_tag"), memory_limits, running_by_tag):
             continue
         free = get_free_gpus(job["gpus"], reserved=reserved_gpus)
@@ -172,6 +180,7 @@ def run_once(
             continue
 
         reserved_gpus.update(free)
+        usage.add(job)
         if job.get("memory_tag"):
             running_by_tag[job["memory_tag"]] = running_by_tag.get(job["memory_tag"], 0) + 1
 
