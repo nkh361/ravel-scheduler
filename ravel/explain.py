@@ -52,10 +52,24 @@ def explain(job: Dict, now: Optional[datetime] = None, daemon_running: Optional[
     return result
 
 
-def job_name(job: Dict) -> str:
-    """What people call a job: its recipe's name, or the command it runs."""
+def short_reason(job: Dict) -> str:
+    """Why a failed job failed, in a few words for a list; "" if there's nothing short to say."""
+    stderr = job.get("stderr") or ""
+    code = job.get("returncode")
+    if stderr.startswith("timed out after"):
+        return "ran past its time limit"
+    if stderr.startswith("lost:"):
+        return "ended without saying how"
+    if code in (COULD_NOT_START, NOT_EXECUTABLE) or (code is None and stderr):
+        return "couldn't be started"
+    return ""
+
+
+def job_name(job: Dict, book: Optional[recipes.RecipeBook] = None) -> str:
+    """What people call a job: its recipe's name, or the command it runs.
+    Pass ``book`` when naming many jobs, so the recipes are only read once."""
     if job.get("recipe"):
-        recipe = recipes.load_recipes().get(job["recipe"])
+        recipe = (book or recipes.load_recipes()).get(job["recipe"])
         return recipe.name if recipe else job["recipe"]
     text = cmdline.join(job["command"])
     return text if len(text) <= NAME_CHARS else text[: NAME_CHARS - 1] + "…"

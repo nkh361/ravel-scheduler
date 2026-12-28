@@ -131,8 +131,8 @@ def test_web_job_list_shows_owner_and_escapes_fields():
     jobs = client.get("/api/jobs").get_json()["jobs"]
     assert jobs[0]["owner"] == "maya"
     page = client.get("/").text
-    assert "<th>Started by</th>" in page
-    assert "esc(job.command)" in page
+    assert ">Started by</th>" in page
+    assert "innerHTML" not in page  # fields go in as text, never as HTML
 
 
 def test_web_jobs_belong_to_signed_in_actor(os_user):

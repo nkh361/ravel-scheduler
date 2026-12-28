@@ -124,13 +124,14 @@ Web UI sign-in:
 5. `POST /api/jobs` with `rerun_of` needs permission to rerun that job (`403` otherwise, `400` if there's no such job). The new job's `submitted` event says `rerun_of`, and the old job gets a `rerun` event naming the new one.
 
 ## Job page API
-1. `GET /api/jobs/<id>` (anyone signed in) answers `{"job", "status", "history", "actions", "log"}`:
+1. `GET /api/jobs/<id>` (anyone signed in) answers `{"job", "status", "history", "actions", "why_not", "log", "last_lines"}`. `why_not` gives the reason for each action this actor can't take now, `log.download` is the whole log as a file, and `last_lines` is the last 20 lines of a failed job (whose `status` also has a `next_step`). The job page, `/jobs/<id>`, shows all of it. The rest:
    - `job`: the list fields plus `started_at`, `returncode`, `gpus_assigned`, `memory_tag`, `retries`, `retry_count`, `retried_from` and `depends_on` (`[{"id", "status"}]`).
    - `status`: `ravel/explain.py`'s `{"state", "label", "reason", "tone"}`. The reason says why, in plain words, and what to do when there's something to do: where a waiting job is in line and how many GPUs it needs, which dependency it waits for or is blocked by, when a running job's time limit stops it, why a job failed (time limit, exit code 127 for a command that couldn't start, 126, a signal, any other exit code, or ravel's own error), and who stopped, canceled or removed it. `tone` is `waiting`, `active`, `good`, `bad` or `neutral`.
    - `history`: as `GET /api/jobs/<id>/history`.
    - `actions`: what this actor can do now: `actions.available(job)` (what the job's state allows) filtered by permissions. The page shows these as buttons.
    - `log`: `{"stream": "/api/jobs/<id>/log", "bytes": <log size>}`.
-2. `GET /api/jobs/<id>/log` streams the log as server-sent events (`ravel_web/logstream.py`):
+2. `GET /api/jobs` is the job list (`ravel/joblist.py`): `{"jobs", "total", "counts", "scheduler"}`. `who` is `mine` or `everyone` (the default), `show` is `waiting`, `running`, `finished`, `failed` (with jobs that can't run because a dependency didn't finish) or `stopped` (with canceled jobs), `q` searches the recipe name, command and job ID for every word, and `limit` is up to 500 (default 50). Running jobs come first, then waiting ones in the order they'll start, then the rest, latest first. It runs the same few queries however many jobs there are.
+3. `GET /api/jobs/<id>/log` streams the log as server-sent events (`ravel_web/logstream.py`):
    - A new stream starts at the first whole line of the log's last 64 KiB (with a `skipped` event giving the bytes left out), then sends `log` events, `{"text"}`, with whole lines while the job runs (a carriage return counts as a line end, for progress bars). Each `log` event's `id` is the byte offset after its text. The stream reads at most 64 KiB at a time and never the whole file.
    - When the job finishes, an `end` event, `{"status", "explain"}`, follows the last output; the page should close the stream then. A waiting job's stream waits for it to start.
    - Resuming: EventSource reconnects by itself with `Last-Event-ID` (`retry: 2000` sets the delay), and `?from=<offset>` does the same by hand. A finished job whose log was all sent answers `204`, which stops the reconnecting.

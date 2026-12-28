@@ -28,7 +28,8 @@ Fast, local GPU scheduler with a shared, cross-terminal job queue and daemon.
 3. Open your browser:
    - `http://127.0.0.1:8000`
 4. Start a job: click **New job**, pick a recipe, fill in its fields and press **Run**. Mistakes are pointed out as you type, and a sentence above Run sums up what will happen. **More options** holds GPUs, the time limit (24 hours unless the recipe says otherwise), retries and priority. Power users and admins also get a **Command** tab for typing a command.
-5. Watch it: **Watch this job** opens the job's own page, and so does its ID on the dashboard. The page says what the job is doing and why, and follows its log live. Scroll up to pause the log; **Jump to latest** catches up. From there you can stop or cancel it, run it again, copy a link to it or download its whole log. If it failed, the page shows the last lines it printed and what to do next.
+5. Watch it: **Watch this job** opens the job's own page, and so does its name in the job list. The page says what the job is doing and why, and follows its log live. Scroll up to pause the log; **Jump to latest** catches up. From there you can stop or cancel it, run it again, copy a link to it or download its whole log. If it failed, the page shows the last lines it printed and what to do next.
+6. Find jobs: the front page lists your jobs, with **Everyone** next to it for the whole team's (without accounts, there's one list with every job). Filter by Waiting, Running, Finished, Failed or Stopped, or search by recipe name, command or job ID. The page's address keeps your choices, so you can bookmark or share a view.
 
 `ravel web` runs on waitress, a production web server, so it's fine to leave running for a team. It handles 16 requests at once; each open job page following a live log uses one, so raise it with `--threads 32` if many are open at once. If the port is taken, it says so; pick another with `--port`.
 
