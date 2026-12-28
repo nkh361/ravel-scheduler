@@ -141,6 +141,36 @@ def test_admin_finds_and_restores_a_removed_job(team):
     assert job_id in [j["id"] for j in client.get("/api/jobs").get_json()["jobs"]]
 
 
+def _restore(username, job_id):
+    client = _client(username)
+    token = re.search(r'name="csrf-token" content="([^"]+)"', client.get("/").text).group(1)
+    return client.post(f"/api/jobs/{job_id}/restore", headers={"X-CSRF-Token": token})
+
+
+@pytest.mark.parametrize("seconds, status", [(0, 200), (9.0, 200), (11, 403)])
+def test_member_can_undo_their_own_remove_for_10_seconds(team, seconds, status):
+    job_id = _job("done")
+    actions.remove(job_id, "maya")
+    client = _client("maya")
+    token = re.search(r'name="csrf-token" content="([^"]+)"', client.get("/").text).group(1)
+    _set(job_id, removed_at=_ago(seconds=seconds))
+    response = client.post(f"/api/jobs/{job_id}/restore", headers={"X-CSRF-Token": token})
+    assert response.status_code == status
+    assert (store.get_job(job_id)["removed_at"] is None) == (status == 200)
+    if status == 403:
+        assert response.get_json()["error"] == "Only an admin can restore jobs."
+
+
+def test_only_the_owner_who_removed_it_can_undo(team):
+    by_owner = _job("done")
+    actions.remove(by_owner, "maya")
+    assert _restore("sam", by_owner).status_code == 403  # not theirs
+    by_admin = _job("done")
+    actions.remove(by_admin, "root")
+    assert _restore("maya", by_admin).status_code == 403  # theirs, but an admin removed it
+    assert _restore("root", by_admin).status_code == 200
+
+
 def test_members_cannot_list_or_count_removed_jobs(team):
     actions.remove(_job("done"), "maya")
     client = _client("maya")

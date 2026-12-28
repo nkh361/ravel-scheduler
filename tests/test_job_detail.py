@@ -247,6 +247,9 @@ def test_job_detail_actions_follow_permissions(team):
     assert _client("sam").get(f"/api/jobs/{job_id}").get_json()["actions"] == []  # can look, can't touch
     assert _client("root").get(f"/api/jobs/{job_id}").get_json()["actions"] == ["rerun", "remove"]
     actions.remove(job_id, "maya")
+    assert _client("maya").get(f"/api/jobs/{job_id}").get_json()["actions"] == ["rerun", "restore"]  # her own: undo
+    assert _client("sam").get(f"/api/jobs/{job_id}").get_json()["actions"] == []
+    _set(job_id, removed_at=(datetime.now() - timedelta(seconds=11)).isoformat())
     assert _client("maya").get(f"/api/jobs/{job_id}").get_json()["actions"] == ["rerun"]
     assert _client("root").get(f"/api/jobs/{job_id}").get_json()["actions"] == ["rerun", "restore"]
 

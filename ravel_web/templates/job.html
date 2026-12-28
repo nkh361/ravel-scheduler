@@ -272,7 +272,8 @@
           state.unreachable = true;
         }
         const job = state.data && state.data.job;
-        const soon = !job || state.unreachable || isActive(job.status) || job.undo_until;
+        const soon = !job || state.unreachable || isActive(job.status) || job.undo_until
+          || (job.removed_at && !state.data.why_not.restore && !{{ can_restore | tojson }}); // their undo is about to run out
         state.timer = setTimeout(load, soon ? POLL_MS : IDLE_POLL_MS);
       }
 

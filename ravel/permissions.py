@@ -7,8 +7,9 @@ server; hiding a button in the page is only a convenience. The rules:
 - Power users and admins can also start a job from a command they type.
 - Members can give a job a priority up to 5; power users and admins, any.
 - The owner of a job can stop, cancel, undo a cancel, rerun or remove it.
+- Someone who removed their own job can undo that for 10 seconds.
 - Admins can do all of that to any job, and they alone can restore a
-  removed job.
+  removed job after those 10 seconds, or one someone else removed.
 
 The command line is not checked: anyone with a shell on the machine can
 already run, stop or kill anything ravel runs.
@@ -17,6 +18,7 @@ Each check returns None when the action is allowed, or the reason it isn't
 in plain words, ready to show to the actor.
 """
 
+from datetime import datetime, timedelta
 from typing import Dict, Optional
 
 from . import accounts, store
@@ -102,6 +104,8 @@ def job_action_problem(actor: Optional[Dict], job: Dict, action: str) -> Optiona
         return None
 
     verb = JOB_ACTIONS[action]
+    if action == RESTORE and _can_undo_remove(actor, job):
+        return None
     if action in ADMIN_ONLY_ACTIONS:
         return f"Only an admin can {verb} jobs."
     owner = job.get("owner") or ""
@@ -111,6 +115,15 @@ def job_action_problem(actor: Optional[Dict], job: Dict, action: str) -> Optiona
         reason = _NO_ACCOUNT_REASONS.get(owner, "nobody owns it")
         return f"Only an admin can {verb} this job, because {reason}."
     return f"Only {owner} or an admin can {verb} this job."
+
+
+def _can_undo_remove(actor: Dict, job: Dict) -> bool:
+    """True if the actor removed this job of their own just now."""
+    me = actor["username"].lower()
+    if not job.get("removed_at") or me != (job.get("owner") or "").lower() or me != (job.get("removed_by") or "").lower():
+        return False
+    window = timedelta(seconds=store.UNDO_REMOVE_SECONDS + store.UNDO_SLACK_SECONDS)
+    return datetime.now() - datetime.fromisoformat(job["removed_at"]) < window
 
 
 def check_start(actor: Optional[Dict], kind: str) -> None:

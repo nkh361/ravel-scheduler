@@ -49,8 +49,9 @@ CLI_OWNER = "cli"  # started from the CLI by an OS user with no ravel account
 EARLIER_JOBS_OWNER = "earlier jobs"  # created before ravel recorded owners
 # How long a cancel can be undone, and how long a removed job can be restored.
 UNDO_CANCEL_SECONDS = 10
+UNDO_REMOVE_SECONDS = 10  # for whoever removed their own job; admins have RESTORE_DAYS
 # The page shows Undo for all of that; a click at the last moment still has to get here.
-UNDO_CANCEL_SLACK_SECONDS = 0.9
+UNDO_SLACK_SECONDS = 0.9
 RESTORE_DAYS = 30
 
 # Final statuses: the job won't run (again). Only these can be removed.
@@ -582,7 +583,7 @@ def _seconds_ago(seconds: float) -> str:
 def _undo_cancel_limit() -> str:
     """Cancels up to this moment can't be undone any more. Precise, because
     rounding to seconds could take one off the time an actor was promised."""
-    limit = datetime.now() - timedelta(seconds=UNDO_CANCEL_SECONDS + UNDO_CANCEL_SLACK_SECONDS)
+    limit = datetime.now() - timedelta(seconds=UNDO_CANCEL_SECONDS + UNDO_SLACK_SECONDS)
     return limit.isoformat(timespec="milliseconds")
 
 
@@ -625,7 +626,7 @@ def remove_job(job_id: str, removed_by: str) -> bool:
             UPDATE jobs SET removed_at = ?, removed_by = ?
             WHERE id = ? AND removed_at IS NULL AND status IN ({placeholders})
             """,
-            (_now(), removed_by, job_id, *FINISHED_STATUSES),
+            (datetime.now().isoformat(timespec="milliseconds"), removed_by, job_id, *FINISHED_STATUSES),
         )
     return result.rowcount == 1
 

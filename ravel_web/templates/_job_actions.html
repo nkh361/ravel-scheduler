@@ -87,12 +87,12 @@
       }
       if (failed) toast(failed, { bad: true });
       else {
-        const undoWith = { cancel: "undo-cancel", remove: CAN_RESTORE ? "restore" : null }[action];
+        const undoWith = { cancel: "undo-cancel", remove: "restore" }[action];
         toast({
           stop: `Stopped ${job.name}.`,
           cancel: `Canceled ${job.name}.`,
           "undo-cancel": `${job.name} is back in the queue.`,
-          remove: `Removed ${job.name} from the lists.${CAN_RESTORE ? "" : " An admin can restore it for {{ restore_days }} days."}`,
+          remove: `Removed ${job.name} from the lists.${CAN_RESTORE ? "" : " After this, only an admin can restore it, for {{ restore_days }} days."}`,
           restore: `Restored ${job.name}.`,
         }[action], {
           undo: undoWith ? () => send(job, undoWith, { done: options.done }) : null,
