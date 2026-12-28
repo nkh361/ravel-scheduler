@@ -62,6 +62,35 @@ def test_one_person_keeps_oldest_first(started):
     assert started == jobs
 
 
+def test_people_take_turns_one_job_at_a_time(started, monkeypatch):
+    monkeypatch.setenv("RAVEL_MAX_WORKERS", "1")  # the default
+    for owner in ["maya"] * 6 + ["sam"] * 3 + ["lee"]:
+        _job(owner)
+    forecast = queue_order.queue()
+    _run_everything(started)
+    assert _owners(started) == "mslmsmsmmm"
+    assert sorted(forecast, key=lambda j: forecast[j].index)[:3] == started[:3]
+
+
+def test_turns_are_remembered_after_the_jobs_are_cleared(started, monkeypatch):
+    monkeypatch.setenv("RAVEL_MAX_WORKERS", "1")
+    _job("maya")
+    _run_everything(started)
+    store.clear_jobs()
+    _job("MAYA")
+    sams = _job("sam")
+    daemon.run_once(inline=True)
+    assert started[-1] == sams
+
+
+def test_a_job_that_wasnt_claimed_doesnt_take_a_turn():
+    job_id = _job("maya")
+    assert store.try_claim_job(job_id, [])
+    before = store.last_turns()
+    assert not store.try_claim_job(job_id, [])
+    assert store.last_turns() == before == {"maya": 1}
+
+
 def test_ties_keep_oldest_first(started, monkeypatch):
     monkeypatch.setenv("RAVEL_MAX_WORKERS", "3")
     jobs = [_job("sam"), _job("maya"), _job("lee")]
@@ -118,7 +147,7 @@ def test_a_passed_job_says_why():
         return explain.explain(store.get_job(job_id), daemon_running=True)["reason"]
 
     assert reason(first) == "It's next in line."
-    assert reason(second) == "2 jobs are ahead of it. People with fewer running jobs go first."
+    assert reason(second) == "2 jobs are ahead of it. People take turns, so a newer job can go first."
     assert reason(sams) == "1 job is ahead of it."
 
 

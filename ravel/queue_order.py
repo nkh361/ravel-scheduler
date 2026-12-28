@@ -3,12 +3,14 @@
 1. Higher priority first.
 2. Among equal priorities, the person with the fewest running jobs, so a long
    queue from one person doesn't make everyone else wait for all of it.
-3. If that's a tie, the job that has waited longest.
+3. If that's a tie, the person whose last job started longest ago, so people
+   take turns even when ravel runs one job at a time and nobody has one running.
+4. If that's a tie too (none of theirs ever ran), the job that has waited longest.
 
 With one person's jobs in the queue, that's simply priority, then oldest first.
 The daemon starts jobs in this order, and the web UI shows it (``queue``).
 """
-from collections import deque
+from collections import Counter, deque
 from typing import Deque, Dict, Iterator, List, NamedTuple, Optional, Tuple
 
 from . import gpu_limits, store
@@ -18,14 +20,14 @@ class Line:
     """The jobs that are ready, handed out in turn.
 
     Iterate to get the next job to try. Call ``started(job)`` when one starts:
-    its owner then has one more running, which changes whose turn is next.
+    its owner then has one more running and has had a turn, which changes whose turn is next.
     ``ready`` must be in store.list_ready_jobs' order (priority, then oldest).
     """
 
-    def __init__(self, ready: List[Dict], running: List[Dict]):
-        self._running: Dict[str, int] = {}
-        for job in running:
-            self.started(job)
+    def __init__(self, ready: List[Dict], running: List[Dict], turns: Optional[Dict[str, int]] = None):
+        self._running = Counter(_owner(job) for job in running)
+        self._turns = store.last_turns() if turns is None else dict(turns)
+        self._turn = max(self._turns.values(), default=0)
         # priority -> owner -> (place in ``ready``, job), oldest first
         self._waiting: Dict[int, Dict[str, Deque[Tuple[int, Dict]]]] = {}
         for place, job in enumerate(ready):
@@ -34,13 +36,15 @@ class Line:
 
     def started(self, job: Dict) -> None:
         owner = _owner(job)
-        self._running[owner] = self._running.get(owner, 0) + 1
+        self._running[owner] += 1
+        self._turn += 1
+        self._turns[owner] = self._turn
 
     def __iter__(self) -> Iterator[Dict]:
         for priority in sorted(self._waiting, reverse=True):
             owners = self._waiting[priority]
             while owners:
-                owner = min(owners, key=lambda o: (self._running.get(o, 0), owners[o][0][0]))
+                owner = min(owners, key=lambda o: (self._running[o], self._turns.get(o, 0), owners[o][0][0]))
                 _, job = owners[owner].popleft()
                 if not owners[owner]:
                     del owners[owner]

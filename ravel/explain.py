@@ -111,7 +111,7 @@ def _in_line(job: Dict, viewer: str) -> str:
         return f"It's next in line.{need}"
     line = f"{ahead} job{'s are' if ahead != 1 else ' is'} ahead of it."
     if spot.passed:
-        line += " People with fewer running jobs go first."
+        line += " People take turns, so a newer job can go first."
     if not gpus:
         return line
     return f"Waiting for {'a free GPU' if gpus == 1 else f'{gpus} free GPUs'}: {line}"
