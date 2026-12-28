@@ -20,6 +20,7 @@
       }
       * { box-sizing: border-box; }
       body {
+        overflow-wrap: anywhere;
         margin: 0;
         font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
         font-size: 16px;
@@ -199,6 +200,7 @@
       const POLL_MS = 2000;
       const IDLE_POLL_MS = 15000;
       const RETRY_MS = 5000;
+      const PROBLEM_RETRY_MS = 10000;
       const SETTLE_MS = 500;
       const NEAR_BOTTOM_PX = 24;
       const MAX_LOG_CHARS = 2000000;
@@ -264,12 +266,14 @@
           const { status, data } = await api("GET", API);
           if (seq !== state.loadSeq) return; // a newer load has started
           if (status === 404) return showGone(data.error);
-          if (status !== 200) throw new Error("unexpected answer");
+          if (status !== 200) throw Object.assign(new Error("refused"), { said: data.error });
           if (state.unreachable) say("");
           render(data);
         } catch (e) {
           if (e.message === "signed out" || seq !== state.loadSeq) return;
-          say("ravel can't be reached, so this page may be out of date. It keeps trying.", true);
+          say(e.said
+            ? `${e.said} Until then, this page may be out of date. It keeps trying.`
+            : "ravel can't be reached, so this page may be out of date. It keeps trying.", true);
           state.unreachable = true;
         }
         const job = state.data && state.data.job;
@@ -454,6 +458,7 @@
         ended: false,
         following: true,
         connected: false,
+        problem: "", // why the server gave up on the log, until it works again
         chars: 0,
         line: "", // the last line, still being written
         lineNode: document.createTextNode(""),
@@ -466,16 +471,24 @@
           const source = new EventSource(`${API}/log${this.offset ? `?from=${this.offset}` : ""}`);
           this.source = source;
           source.onopen = () => { this.connected = true; this.describe(); };
+          source.addEventListener("problem", (event) => {
+            this.problem = JSON.parse(event.data).error;
+            this.close();
+            this.describe();
+            setTimeout(() => { if (!this.source && !this.ended && !state.gone) this.open(); }, PROBLEM_RETRY_MS);
+          });
           source.addEventListener("skipped", (event) => {
             this.showSkipped();
           });
           source.addEventListener("log", (event) => {
             this.offset = Number(event.lastEventId) || this.offset;
+            this.problem = "";
             this.add(JSON.parse(event.data).text);
           });
           source.addEventListener("end", (event) => {
             this.offset = Number(event.lastEventId) || this.offset;
             this.ended = true;
+            this.problem = "";
             this.close();
             load();
           });
@@ -558,7 +571,8 @@
           const status = state.data.job.status;
           const empty = !this.chars && !this.line;
           let text = "";
-          if (status === "running") {
+          if (this.problem && !this.connected) text = this.problem;
+          else if (status === "running") {
             if (!this.connected) text = "Reconnecting…";
             else if (!this.following) text = "Paused while you read";
             else text = empty ? "What it prints shows here" : "Following new output";

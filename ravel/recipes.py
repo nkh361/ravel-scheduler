@@ -69,6 +69,13 @@ fields:
     default: world
 """
 
+CANT_READ_FILE = "ravel can't read this file. Check that ravel is allowed to open it."
+
+# Far beyond real use; bigger numbers don't fit in the database or in dates.
+MAX_GPUS = 1000
+MAX_TIME_LIMIT_DAYS = 3650
+TIME_LIMIT_TOO_LONG = f"time_limit can be at most {MAX_TIME_LIMIT_DAYS:,} days. Leave it out for no limit."
+
 RECIPE_EXTENSIONS = (".yaml", ".yml")
 MAX_RECIPE_BYTES = 64 * 1024
 DEFAULT_GPUS = 1
@@ -209,8 +216,8 @@ def load_recipes(directory: Optional[str] = None) -> RecipeBook:
         names = sorted(os.listdir(directory))
     except FileNotFoundError:
         return book
-    except OSError as exc:
-        book.problems.append(RecipeProblem(".", f"The recipes folder can't be read: {exc.strerror}."))
+    except OSError:
+        book.problems.append(RecipeProblem(".", "ravel can't read the recipes folder. Check that it's a folder ravel is allowed to open."))
         return book
 
     seen: Dict[str, str] = {}
@@ -225,6 +232,11 @@ def load_recipes(directory: Optional[str] = None) -> RecipeBook:
             recipe = _load_cached(path, stem)
         except RecipeError as exc:
             book.problems.append(RecipeProblem(name, str(exc)))
+            continue
+        except FileNotFoundError:
+            continue  # deleted just now
+        except OSError:
+            book.problems.append(RecipeProblem(name, CANT_READ_FILE))
             continue
         if recipe.id in seen:
             book.problems.append(
@@ -264,8 +276,8 @@ def load_recipe(path: str, recipe_id: Optional[str] = None) -> Recipe:
     try:
         with open(path, "rb") as handle:
             raw = handle.read(MAX_RECIPE_BYTES + 1)
-    except OSError as exc:
-        raise RecipeError(f"The file can't be read: {exc.strerror}.") from None
+    except OSError:
+        raise RecipeError(CANT_READ_FILE) from None
     if len(raw) > MAX_RECIPE_BYTES:
         raise RecipeError(f"The file is bigger than {MAX_RECIPE_BYTES // 1024} KiB; recipes should be short.")
     try:
@@ -323,9 +335,32 @@ def _parse_yaml(text: str) -> Any:
         return yaml.load(text, Loader=_StrictLoader)  # a SafeLoader: no Python objects
     except yaml.YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)
-        problem = getattr(exc, "problem", None) or "it isn't valid YAML"
         where = f"Line {mark.line + 1}: " if mark else ""
-        raise RecipeError(f"{where}The file isn't valid YAML ({problem}). Check the indentation and colons.") from None
+        raise RecipeError(f"{where}The file isn't valid YAML. {_yaml_hint(exc)}") from None
+    except (ValueError, TypeError, RecursionError):
+        # YAML reads some text as dates, numbers or lists, and fails if they're impossible.
+        raise RecipeError(
+            "The file has a value that can't be read, like a date that doesn't exist. "
+            "Put quotes around text that looks like a date or a number."
+        ) from None
+
+
+def _yaml_hint(exc: yaml.YAMLError) -> str:
+    """What to do about the YAML library's message, which isn't for people."""
+    problem = f"{getattr(exc, 'context', None) or ''} {getattr(exc, 'problem', None) or ''}"
+    if "\\t" in problem:
+        return "Indent with spaces, not tabs."
+    if "quoted scalar" in problem:
+        return "A quote isn't closed."
+    if "mapping values are not allowed" in problem:
+        return "Check the indentation, and put quotes around text that has a colon in it."
+    if "another document" in problem:
+        return "Keep one recipe in each file, without --- between them."
+    if "undefined alias" in problem or "constructor for the tag" in problem:
+        return "Put quotes around text that starts with * or !."
+    if isinstance(exc, yaml.reader.ReaderError):
+        return "It has a character that can't be shown. Type that part again."
+    return "Check the indentation, colons and brackets."
 
 
 def _check_keys(data: dict, allowed: set, what: str) -> None:
@@ -362,6 +397,8 @@ def _text(value: Any, key: str, what: str) -> str:
 def _parse_gpus(value: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise RecipeError("gpus must be a whole number, 0 or more (0 for jobs that don't need a GPU).")
+    if value > MAX_GPUS:
+        raise RecipeError(f"gpus can be at most {MAX_GPUS:,}.")
     return value
 
 
@@ -384,6 +421,8 @@ def parse_time_limit(value: Any) -> Optional[int]:
         raise RecipeError(hint)
     if seconds <= 0:
         raise RecipeError("time_limit must be more than 0. Leave it out for no limit.")
+    if seconds > MAX_TIME_LIMIT_DAYS * 86400:
+        raise RecipeError(TIME_LIMIT_TOO_LONG)
     return seconds
 
 
@@ -400,8 +439,8 @@ def _parse_command(value: Any, fields: Tuple[Field, ...]) -> Tuple[str, ...]:
     if isinstance(value, str):
         try:
             parts = cmdline.split(value)
-        except ValueError as exc:
-            raise RecipeError(f"The command can't be read ({exc}). Check its quotes.") from None
+        except ValueError:
+            raise RecipeError("The command has a quote that isn't closed. Check its ' and \" marks.") from None
     elif isinstance(value, list) and all(isinstance(p, (str, int, float)) and not isinstance(p, bool) for p in value):
         parts = [str(p) for p in value]
     elif value is None:

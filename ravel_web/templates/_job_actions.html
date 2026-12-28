@@ -81,7 +81,7 @@
           return;
         }
         const data = await response.json().catch(() => ({}));
-        if (!response.ok) failed = data.error || "That didn't work, and ravel didn't say why. Try again.";
+        if (!response.ok) failed = data.error || "ravel didn't answer properly, so it may not have worked. Check the job, then try again.";
       } catch (e) {
         failed = "ravel couldn't be reached, so it may not have worked. Check your connection and try again.";
       }

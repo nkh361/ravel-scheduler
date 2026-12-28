@@ -1,0 +1,7 @@
+{# Any page that can't be shown. It must not need the database: that may be what's broken. #}
+{% extends "base.html" %}
+{% block content %}
+      <h1>{{ page_title }}</h1>
+      <p class="error" role="alert">{{ message }}</p>
+      <p>{% if retry %}<a href="">Try again</a> · {% endif %}<a href="/">Go to the Jobs page</a></p>
+{% endblock %}

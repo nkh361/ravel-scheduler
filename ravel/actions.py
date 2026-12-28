@@ -35,6 +35,7 @@ class Outcome:
     message: str
     ok: bool = True  # False: the job's status changed, but something went wrong after
     extra: Dict = field(default_factory=dict)
+    problem: Optional[Exception] = None  # what went wrong, for the log; never shown
 
 
 def _job(job_id: str) -> Dict:
@@ -133,10 +134,12 @@ def stop(job_id: str, actor: str, wait: bool = True) -> Outcome:
             return Outcome(f"Killed {job_id} (it didn't exit within {STOP_GRACE_SECONDS}s).")
         raise OSError("process still running after SIGKILL")
     except OSError as exc:
+        end = f"taskkill /F /T /PID {pid}" if cmdline.IS_WINDOWS else f"kill -9 {pid}"
         return Outcome(
-            f"Marked {job_id} stopped, but couldn't end process {pid}: {exc}. "
-            f"End it manually with: kill -9 {pid}",
+            f"Marked {job_id} stopped, but its process is still running and ravel couldn't end it. "
+            f"On the machine ravel runs on, end it with: {end}",
             ok=False,
+            problem=exc,
         )
 
 

@@ -26,6 +26,10 @@ LABELS = {
 
 NAME_CHARS = 60
 
+# How the daemon marks a job it couldn't run; plain words follow. Jobs from
+# earlier versions hold raw error text instead, which isn't shown.
+COULD_NOT_RUN = "couldn't run: "
+
 # Exit codes with a well-known meaning (see ravel/runner.py).
 COULD_NOT_START = 127
 NOT_EXECUTABLE = 126
@@ -158,7 +162,7 @@ def _failed(job: Dict, events: List[Dict], now: datetime, daemon_running: Option
     elif code is not None:
         why = f"Its command exited with code {code}. The end of its log usually says why."
     elif stderr:
-        why = f"ravel couldn't run it: {stderr}"
+        why = stderr[len(COULD_NOT_RUN):] if stderr.startswith(COULD_NOT_RUN) else "ravel couldn't start it."
     else:
         why = "It didn't finish successfully."
     return why + _retry_note(events)
@@ -180,7 +184,9 @@ def _next_step(job: Dict, events: List[Dict]) -> str:
         return "Run it again. If it's ended the same way, give it less to do at once so it needs less memory."
     if code is not None:
         return "Look for an error in the last lines of its log, fix the cause, then run it again."
-    return "Fix the problem above, then run it again."
+    if stderr.startswith(COULD_NOT_RUN):
+        return "Fix that, then run it again."
+    return f"Run it again. If that fails too, ask an admin to look for job {job['id']} in ravel's scheduler log, daemon.log."
 
 
 def _stopped(job: Dict, events: List[Dict], now: datetime, daemon_running: Optional[bool]) -> str:

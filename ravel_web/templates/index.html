@@ -19,6 +19,7 @@
       }
       * { box-sizing: border-box; }
       body {
+        overflow-wrap: anywhere;
         margin: 0;
         font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
         font-size: 16px;
@@ -256,8 +257,9 @@
           window.location = "/login?next=" + encodeURIComponent(window.location.pathname + window.location.search);
           throw new Error("signed out");
         }
-        if (!response.ok) throw new Error("unexpected answer");
-        return response.json();
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw Object.assign(new Error("refused"), { said: data.error });
+        return data;
       }
 
       // --- What's shown, kept in the address so Back and a shared link bring it back ---
@@ -345,7 +347,11 @@
           if (announce) $("announce").textContent = data.total === 1 ? "1 job" : `${data.total} jobs`;
         } catch (e) {
           if (e.message === "signed out" || seq !== state.seq) return;
-          showProblem("ravel can't be reached, so this list may be out of date. It keeps trying.");
+          showProblem(e.said
+            ? `${e.said} Until then, this list may be out of date. It keeps trying.`
+            : "ravel can't be reached, so this list may be out of date. It keeps trying.");
+          // Nothing has loaded yet: don't leave "Loading…" under the reason.
+          if (!state.list) $("empty-text").textContent = "Your jobs show here once ravel answers.";
         }
         state.timer = setTimeout(loadJobs, POLL_MS);
       }
@@ -519,7 +525,9 @@
             ...gpus.map((gpu) => meter(`GPU ${gpu.index}`, gpu.util_gpu, `Memory: ${fmtBytes(gpu.memory_used * 1048576)} of ${fmtBytes(gpu.memory_total * 1048576)}`)),
             ...(gpus.length ? [] : [el("div", { class: "muted" }, "No NVIDIA GPUs found.")]),
           );
-        } catch (e) { /* the job list says when ravel can't be reached */ }
+        } catch (e) {
+          if (!$("meters").children.length) $("meters").replaceChildren(el("div", { class: "muted" }, "Can't tell how busy this machine is right now."));
+        }
         setTimeout(loadMachine, MACHINE_POLL_MS);
       }
 

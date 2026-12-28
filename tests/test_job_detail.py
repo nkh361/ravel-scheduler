@@ -125,7 +125,8 @@ def test_finished_says_how_long_it_took():
         (126, "", "Its command isn't allowed to run (exit code 126). Check that the file is a program you can run."),
         (-9, "", "It was ended by SIGKILL, from outside ravel. It may have run out of memory."),
         (2, "", "Its command exited with code 2. The end of its log usually says why."),
-        (None, "No such file or directory: '/gone'", "ravel couldn't run it: No such file or directory: '/gone'"),
+        (None, "couldn't run: Its working folder, /gone, isn't there any more.", "Its working folder, /gone, isn't there any more."),
+        (None, "[Errno 2] No such file or directory: '/gone'", "ravel couldn't start it."),  # from before C6
     ],
 )
 def test_failures_say_why(returncode, stderr, reason):
@@ -142,7 +143,8 @@ def test_failures_say_why(returncode, stderr, reason):
         (127, "", "Fix the command"),
         (-9, "", "less memory"),
         (2, "", "Look for an error in the last lines"),
-        (None, "No such file or directory", "Fix the problem above"),
+        (None, "couldn't run: The disk ravel uses is full.", "Fix that, then run it again"),
+        (None, "No such file or directory", "daemon.log"),
     ],
 )
 def test_failures_say_what_to_do_next(returncode, stderr, step):

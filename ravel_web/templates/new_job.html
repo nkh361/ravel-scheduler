@@ -20,6 +20,7 @@
       }
       * { box-sizing: border-box; }
       body {
+        overflow-wrap: anywhere;
         margin: 0;
         font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
         font-size: 16px;
@@ -262,6 +263,7 @@
         <p class="done-mark" aria-hidden="true">✓</p>
         <h2 id="done-title"></h2>
         <p id="done-summary"></p>
+        <p id="done-warning" role="alert" hidden></p>
         <div class="actions">
           <a id="done-link" href="/">Watch this job</a>
           <button type="button" class="secondary" id="again">Start another job</button>
@@ -274,6 +276,8 @@
       const OPTIONS = ["gpus", "time_limit", "retries", "priority"];
       const CHECK_DELAY_MS = 300;
       const NO_RECIPES_POLL_MS = 5000;
+      const CHECK_AGAIN_MS = 5000;
+      const UNREACHABLE = "ravel can't be reached. Check your connection; this page keeps trying.";
 
       const state = {
         kind: "recipe",
@@ -369,14 +373,19 @@
       }
 
       async function loadRecipes() {
-        let data;
+        const list = $("recipes");
+        let status, data;
         try {
-          ({ data } = await api("GET", "/api/recipes"));
+          ({ status, data } = await api("GET", "/api/recipes"));
         } catch (e) {
-          if (e.message !== "signed out") setTimeout(loadRecipes, NO_RECIPES_POLL_MS);
+          if (e.message === "signed out") return;
+          data = { error: UNREACHABLE };
+        }
+        if (status !== 200) {
+          list.replaceChildren(el("p", { class: "empty" }, `The recipes couldn't be loaded. ${data.error || UNREACHABLE}`));
+          setTimeout(loadRecipes, NO_RECIPES_POLL_MS);
           return;
         }
-        const list = $("recipes");
         state.noRecipes = NoRecipes.show(data);
         showRunControls();
         list.replaceChildren();
@@ -541,11 +550,19 @@
       async function check() {
         if (state.kind === "recipe" && !state.recipe) return;
         const seq = ++state.checkSeq;
-        const { status, data } = await api("POST", "/api/jobs/check", body());
+        let status, data;
+        try {
+          ({ status, data } = await api("POST", "/api/jobs/check", body()));
+        } catch (e) {
+          if (e.message === "signed out") return;
+          data = { error: UNREACHABLE };
+        }
         if (seq !== state.checkSeq) return; // a newer check is on its way
         if (status !== 200) {
-          showErrors([], data.error || "ravel couldn't check this job. Try again in a moment.");
-          setSummary(null);
+          showErrors([], data.error || UNREACHABLE);
+          $("summary").classList.add("waiting");
+          $("summary").textContent = "ravel hasn't checked this job yet.";
+          if (!status || status >= 500) scheduleCheck(CHECK_AGAIN_MS);
           return;
         }
         showErrors(data.errors, null);
@@ -614,6 +631,9 @@
 
       // --- Run -------------------------------------------------------------
 
+      // No answer doesn't mean it didn't start: pressing Run again could start a second one.
+      const MAYBE_STARTED = "ravel didn't answer, so this job may or may not have started. Look for it on the Jobs page before you press Run again.";
+
       async function run(event) {
         event.preventDefault();
         if (state.kind === "recipe" && !state.recipe) {
@@ -624,18 +644,21 @@
           return;
         }
         state.showAll = true;
+        // A check still on its way mustn't wipe what Run says.
+        clearTimeout(state.timer);
+        state.checkSeq += 1;
         const button = $("run");
         button.setAttribute("aria-busy", "true");
         button.textContent = "Starting…";
         try {
           const { status, data } = await api("POST", "/api/jobs", body());
           if (status === 201) return finished(data);
-          const first = showErrors(data.errors || [], data.errors ? null : data.error);
-          setSummary(null, data.errors);
+          const first = showErrors(data.errors || [], data.errors ? null : data.error || MAYBE_STARTED);
+          if (data.errors) setSummary(null, data.errors);
           if (first) first.focus();
           else $("general-errors").focus();
         } catch (e) {
-          if (e.message !== "signed out") showErrors([], "ravel couldn't be reached. Check your connection and press Run again.");
+          if (e.message !== "signed out") showErrors([], MAYBE_STARTED);
         } finally {
           button.removeAttribute("aria-busy");
           button.textContent = "Run";
@@ -646,6 +669,8 @@
         $("form-panel").hidden = true;
         $("done-title").textContent = data.message;
         $("done-summary").textContent = data.summary || "";
+        $("done-warning").textContent = data.warning || "";
+        $("done-warning").hidden = !data.warning;
         $("done-link").href = `/jobs/${encodeURIComponent(data.job.id)}`;
         $("done-panel").hidden = false;
         $("done-panel").focus();
@@ -666,7 +691,13 @@
       // --- Rerun: fill the form from an earlier job ----------------------------
 
       async function loadRerun(jobId) {
-        const { status, data } = await api("POST", `/api/jobs/${encodeURIComponent(jobId)}/rerun`, {});
+        let status, data;
+        try {
+          ({ status, data } = await api("POST", `/api/jobs/${encodeURIComponent(jobId)}/rerun`, {}));
+        } catch (e) {
+          if (e.message === "signed out") return;
+          data = { error: `ravel can't be reached, so job ${jobId} couldn't be loaded. Check your connection, then reload this page.` };
+        }
         if (status !== 200) {
           $("notice").textContent = data.error || `Job ${jobId} couldn't be loaded, so the form starts empty.`;
           return;

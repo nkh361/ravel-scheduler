@@ -109,6 +109,9 @@ A `folder` field works the same way, with `within` listing the folders its value
 
 What a form can't do: each value fills in its own argument and jobs never go through a shell, so typing `; rm -rf ~` or `$(...)` into a field is just text. Values are checked before anything is queued: numbers must be in range, choices one of the listed ones, text can't contain line breaks or start with a dash (so it can't pose as an option like `--delete`), and folders must be inside `within` after following `..` and symlinks.
 
+## When something goes wrong
+Error messages say what happened and what to do next. If ravel hits a problem it doesn't recognise, the page shows a short code like `K7Q2MX` instead of technical details. Whoever runs ravel can look for that code in `~/.ravel/web.log`, which has the time, the request and the full error. If ravel couldn't start a job at all, look for the job's ID in `~/.ravel/daemon.log`.
+
 ## Ravelfile Tutorial
 1. Create a `Ravelfile` in your project root:
    ```text

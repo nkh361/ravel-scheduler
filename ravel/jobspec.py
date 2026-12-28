@@ -37,6 +37,10 @@ LABELS = {
 }
 
 
+MAX_PRIORITY = 1_000_000
+MAX_RETRIES = 1000
+
+
 class JobSpecError(Exception):
     """Some settings don't work. ``errors`` lists each one, per field."""
 
@@ -64,6 +68,8 @@ def check_gpus(value: Any) -> int:
     number = _whole(value)
     if number is None or number < 0:
         raise ValueError("GPUs must be a whole number, 0 or more, like 1. Use 0 for jobs that don't need a GPU.")
+    if number > recipes.MAX_GPUS:
+        raise ValueError(f"GPUs can be at most {recipes.MAX_GPUS:,}.")
     return number
 
 
@@ -71,6 +77,8 @@ def check_priority(value: Any) -> int:
     number = _whole(value)
     if number is None:
         raise ValueError("Priority must be a whole number, like 0 or 10. Higher runs first.")
+    if abs(number) > MAX_PRIORITY:
+        raise ValueError(f"Priority must be between -{MAX_PRIORITY:,} and {MAX_PRIORITY:,}.")
     return number
 
 
@@ -78,11 +86,15 @@ def check_timeout(value: Any) -> Optional[int]:
     """Seconds, from a number of seconds or text like 90s, 30m, 2h or 1h 30m. None for no limit."""
     if value is None or (isinstance(value, str) and not value.strip()):
         return None
-    if isinstance(value, str) and value.strip().isdigit():
+    if isinstance(value, str) and value.strip().isdigit() and len(value.strip()) <= 18:
         value = int(value.strip())
     try:
         return recipes.parse_time_limit(value)
-    except recipes.RecipeError:
+    except recipes.RecipeError as exc:
+        if str(exc) == recipes.TIME_LIMIT_TOO_LONG:
+            raise ValueError(
+                f"Time limit can be at most {recipes.MAX_TIME_LIMIT_DAYS:,} days. Leave it empty for no limit."
+            ) from None
         raise ValueError(
             "Time limit must be like 90s, 30m, 2h or 1h 30m, or a number of seconds. Leave it empty for no limit."
         ) from None
@@ -92,6 +104,8 @@ def check_retries(value: Any) -> int:
     number = _whole(value)
     if number is None or number < 0:
         raise ValueError("Retries must be a whole number, 0 or more: how many times to try again if the job fails.")
+    if number > MAX_RETRIES:
+        raise ValueError(f"Retries can be at most {MAX_RETRIES:,}.")
     return number
 
 

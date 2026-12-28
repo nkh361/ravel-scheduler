@@ -158,7 +158,7 @@ def test_bad_time_limits(value):
         ("name: X\ncommand: echo\nname: Y\n", 'Line 3: "name" appears twice'),
         ("name: X\n  command: [\n", "Line 2: The file isn't valid YAML"),
         ("name: Yes\ncommand: echo\n", "read as true/false"),
-        ("name: X\ncommand: echo 'unclosed\n", "Check its quotes"),
+        ("name: X\ncommand: echo 'unclosed\n", "quote that isn't closed"),
         ("name: X\ncommand: {a: b}\n", "one line of text, or a list"),
         ("name: X\ncommand: echo\ngpus: -1\n", "gpus must be a whole number"),
         ("name: X\ncommand: echo\ngpus: two\n", "gpus must be a whole number"),

@@ -31,9 +31,11 @@ from flask import (
 )
 
 from ravel import accounts
+from ravel_web.errors import error_response
 
 SESSION_COOKIE = "ravel_session"
 CSRF_COOKIE = "ravel_csrf"
+NOT_FROM_HERE_MESSAGE = "ravel only accepts changes made from its own pages. Open ravel at its usual address and try again there."
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 # Endpoints anyone may open without signing in. The invite/reset link page is
@@ -42,6 +44,7 @@ OPEN_ENDPOINTS = {"login", "account_link", "static"}
 NO_CSRF_ENDPOINTS = {"account_link"}
 
 EXPIRED_FORM_MESSAGE = "This page was open for a while, so please try again."
+STALE_PAGE_MESSAGE = "This page is out of date, maybe because you signed in again somewhere else. Reload it, then try again."
 SIGN_IN_AGAIN_MESSAGE = "Please sign in again."
 
 
@@ -167,20 +170,20 @@ def _csrf_problem() -> Optional[str]:
 
 def _cross_site_problem() -> Optional[str]:
     if request.headers.get("Sec-Fetch-Site") == "cross-site":
-        return "Ravel only accepts changes made from its own pages."
+        return NOT_FROM_HERE_MESSAGE
     origin = request.headers.get("Origin")
     if origin and origin != "null" and urlparse(origin).netloc != request.host:
-        return "Ravel only accepts changes made from its own pages."
+        return NOT_FROM_HERE_MESSAGE
     return None
 
 
 def _refuse(message: str):
-    if request.path.startswith("/api/"):
-        return jsonify({"error": message}), 403
     if request.endpoint == "login":
         next_path = _safe_next(request.args.get("next"))
         return _login_page(next_path, username=request.form.get("username", ""), error=message), 403
-    return make_response(message, 403)
+    # Only the sign-in form comes back with a fresh token; other pages need a reload.
+    message = STALE_PAGE_MESSAGE if message == EXPIRED_FORM_MESSAGE else message
+    return error_response("That didn't work", message, 403)
 
 
 def _login_page(next_path: str, username: str = "", error: Optional[str] = None, notice: Optional[str] = None):

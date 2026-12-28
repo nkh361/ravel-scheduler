@@ -1,14 +1,16 @@
+import errno
 import os
 import signal
 import subprocess
 import sys
 import threading
 import time
+import traceback
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
 from typing import Mapping, Optional
 
-from . import history, procs, runner
+from . import explain, history, procs, runner
 from .store import (
     CLI_OWNER,
     RAVEL_ACTOR,
@@ -226,7 +228,11 @@ def _run_job(job_id: str, gpus_assigned: list[int]) -> None:
                 timed_out = True
                 returncode = None
     except Exception as exc:
-        _finish_job(job, None, stderr=str(exc), read_output=False)
+        # The job's page says what happened in plain words; the details go here,
+        # in daemon.log, under the job's ID.
+        print(f"job {job_id}: ravel couldn't run it", file=sys.stderr)
+        traceback.print_exc()
+        _finish_job(job, None, stderr=_why_not_run(job, exc), read_output=False)
         return
 
     if timed_out:
@@ -235,6 +241,22 @@ def _run_job(job_id: str, gpus_assigned: list[int]) -> None:
         # Prefer the wrapper's record of the command's own exit code.
         recorded = runner.read_exit_code(exit_path)
         _finish_job(job, recorded if recorded is not None else returncode)
+
+
+def _why_not_run(job: dict, exc: Exception) -> str:
+    """Plain words for a job ravel itself couldn't run (see explain.py)."""
+    cwd = job.get("cwd")
+    if cwd and not os.path.isdir(cwd):
+        why = f"Its working folder, {cwd}, isn't there any more."
+    elif cwd and not os.access(cwd, os.R_OK | os.X_OK):
+        why = f"ravel isn't allowed to open its working folder, {cwd}."
+    elif isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+        why = "The disk ravel uses is full."
+    elif isinstance(exc, OSError) and (exc.errno == errno.E2BIG or getattr(exc, "winerror", None) == 206):
+        why = "Its command is too long for this machine."
+    else:
+        return "couldn't start"  # explain.py points at daemon.log
+    return explain.COULD_NOT_RUN + why
 
 
 def _finish_job(
