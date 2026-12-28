@@ -245,6 +245,10 @@ def _init_db(conn: sqlite3.Connection) -> None:
             expires_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+        CREATE TABLE IF NOT EXISTS turns (
+            owner TEXT PRIMARY KEY COLLATE NOCASE,
+            turn INTEGER NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS login_failures (
             username TEXT PRIMARY KEY COLLATE NOCASE,
             failures INTEGER NOT NULL DEFAULT 0,
@@ -253,7 +257,7 @@ def _init_db(conn: sqlite3.Connection) -> None:
         """
     )
     _ensure_column(conn, "users", "gpu_limit", "INTEGER")  # NULL: no limit
-    _set_schema_version(conn, 12)
+    _set_schema_version(conn, 13)
 
 
 def _trim_stored_output(conn: sqlite3.Connection) -> None:
@@ -673,8 +677,27 @@ def try_claim_job(job_id: str, gpus_assigned: List[int]) -> bool:
                 job_id,
             ),
         )
+        if result.rowcount == 1:
+            # A number rather than started_at, which can't tell apart jobs
+            # that start within the same second.
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO turns (owner, turn)
+                SELECT COALESCE(owner, ''), (SELECT COALESCE(MAX(turn), 0) + 1 FROM turns)
+                FROM jobs WHERE id = ?
+                """,
+                (job_id,),
+            )
         conn.execute("COMMIT")
     return result.rowcount == 1
+
+
+def last_turns() -> Dict[str, int]:
+    """Lowercase owner -> when a job of theirs last started, as a number that
+    only goes up. Owners who never had one aren't in it."""
+    with _connect() as conn:
+        rows = conn.execute("SELECT owner, turn FROM turns").fetchall()
+    return {row["owner"].lower(): row["turn"] for row in rows}
 
 
 def set_job_assigned_gpus(job_id: str, gpus_assigned: List[int]) -> None:

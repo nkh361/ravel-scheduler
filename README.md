@@ -34,6 +34,8 @@ Fast, local GPU scheduler with a shared, cross-terminal job queue and daemon.
 
 `ravel web` runs on waitress, a production web server, so it's fine to leave running for a team. It handles 16 requests at once; each open job page following a live log uses one, so raise it with `--threads 32` if many are open at once. If the port is taken, it says so; pick another with `--port`.
 
+Which job starts next: higher priority always goes first. Among jobs of equal priority, the person with the fewest running jobs goes next, and if that's a tie, the person whose last job started longest ago. So when one person queues a big sweep, others' jobs take turns with it instead of waiting for all of it. If you're the only one with jobs waiting, they run in the order you added them. The web UI and `ravel queue` list waiting jobs in this order.
+
 ## Sharing the web UI with your team
 The web UI is open to anyone on this computer while it listens only on `127.0.0.1` (the default). To let teammates in, it needs accounts:
 
