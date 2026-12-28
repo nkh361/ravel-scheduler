@@ -179,6 +179,7 @@
       <nav aria-label="Main">
         <a href="/">Dashboard</a>
         <a href="/new" aria-current="page">New job</a>
+        {% if actor and actor.role == "admin" %}<a href="/people">People</a>{% endif %}
         {% if actor %}<span class="who">Signed in as <strong>{{ actor.username }}</strong></span>{% endif %}
       </nav>
     </header>
@@ -226,7 +227,7 @@
             <div class="options">
               <div class="field">
                 <label for="in-gpus">GPUs</label>
-                <span class="hint" id="hint-gpus">0 if it doesn't need a GPU.</span>
+                <span class="hint" id="hint-gpus">0 if it doesn't need a GPU.{% if settings.gpu_limit is not none %} Your limit is {{ settings.gpu_limit }} at a time.{% endif %}</span>
                 <input type="text" inputmode="numeric" id="in-gpus" name="gpus" aria-describedby="hint-gpus err-gpus" />
                 <p class="field-error" id="err-gpus"></p>
               </div>

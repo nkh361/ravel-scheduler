@@ -6,7 +6,7 @@ from typing import Optional
 import click
 from rich.markup import escape
 
-from . import accounts, actions, cmdline, history
+from . import accounts, actions, cmdline, gpu_limits, history
 from .daemon import daemon_running, daemon_status, start_daemon, stop_daemon
 from .scheduler import add_job, list_jobs
 from .store import get_job, get_job_deps
@@ -80,6 +80,8 @@ def run(
             console.print(f"[red]{escape(message)}[/]")
         sys.exit(1)
     gpus, priority, timeout, retries = (options[k] for k in ("gpus", "priority", "time_limit", "retries"))
+
+    _refuse_over_gpu_limit(gpus)
 
     if dash:
         import ravel.scheduler as sched
@@ -259,6 +261,16 @@ def tail(job_id: str, follow: bool):
         pass
 
 
+def _refuse_over_gpu_limit(gpus: int) -> None:
+    """Exit if this job could never start, rather than wait for it forever."""
+    owner = accounts.cli_owner()
+    problem = gpu_limits.request_problem(owner, gpus)
+    if problem:
+        console.print(f"[red]{escape(problem)}[/]")
+        console.print(f"[dim]See or change it with: ravel user gpu-limit {escape(owner)}[/]")
+        sys.exit(1)
+
+
 @main.command()
 @click.argument("job_id")
 @click.option("--no-wait", is_flag=True, help="Enqueue and exit without waiting")
@@ -277,6 +289,7 @@ def retry(job_id: str, no_wait: bool):
         )
         return
 
+    _refuse_over_gpu_limit(job.get("gpus") or 0)
     deps = get_job_deps(job_id)
     new_job_id = add_job(
         job["command"],
@@ -357,6 +370,10 @@ def submit(file: str, gpus: int, priority: int, memory_tag: Optional[str], timeo
             ))
         except ValueError as exc:
             errors.append(f"job {idx}: {exc}")
+            continue
+        problem = gpu_limits.request_problem(accounts.cli_owner(), parsed_jobs[-1]["gpus"])
+        if problem:
+            errors.append(f"job {idx}: {problem}")
     if errors:
         console.print("[red]Nothing was queued, because of these mistakes:[/]")
         for err in errors:
@@ -930,9 +947,33 @@ def user_list():
     width = max(len(u["username"]) for u in users)
     for u in users:
         console.print(
-            f"{u['username']:<{width}}  {u['role_label']:<10}  {accounts.describe_status(u)}",
+            f"{u['username']:<{width}}  {u['role_label']:<10}  {accounts.describe_status(u)}"
+            + ("" if u["gpu_limit"] is None else f"  (GPU limit {u['gpu_limit']})"),
             markup=False,
         )
+
+
+@user.command("gpu-limit")
+@click.argument("username")
+@click.argument("limit", required=False)
+def user_gpu_limit(username: str, limit: Optional[str]):
+    """Show or set how many GPUs someone's jobs can use at once (none: no limit)"""
+    try:
+        if limit is None:
+            person = accounts.get_user(username)
+            if not person:
+                raise accounts.AccountError(f"There's no account called {username}. See everyone with: ravel user list")
+        else:
+            person = accounts.set_gpu_limit(username, limit)
+    except accounts.AccountError as exc:
+        console.print(f"[red]{escape(str(exc))}[/]")
+        raise SystemExit(1)
+    console.print(escape(accounts.describe_gpu_limit(person)))
+    from .store import list_jobs as stored_jobs
+
+    using = gpu_limits.Usage(stored_jobs(["running"])).used(person["username"])
+    if using:
+        console.print(f"[dim]Their running jobs use {gpu_limits.count(using)} now.[/]")
 
 
 @user.command("create-admin")

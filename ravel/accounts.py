@@ -279,6 +279,49 @@ def reset_password(username: str) -> str:
         return _issue_link(conn, user["id"], purpose)
 
 
+# --- GPU limits (see gpu_limits.py) -------------------------------------------
+
+MAX_GPU_LIMIT = 1000
+
+
+def parse_gpu_limit(value) -> Optional[int]:
+    """A whole number of GPUs, 0 or more; None for no limit (empty, "none" or "no limit")."""
+    if value is None or (isinstance(value, str) and value.strip().lower() in ("", "none", "no limit")):
+        return None
+    text = str(value).strip()
+    if isinstance(value, bool) or not re.fullmatch(r"[0-9]{1,9}", text) or int(text) > MAX_GPU_LIMIT:
+        raise AccountError(f"A GPU limit is a whole number from 0 to {MAX_GPU_LIMIT:,}, like 2, or none for no limit.")
+    return int(text)
+
+
+def set_gpu_limit(username: str, value) -> Dict:
+    """Set the most GPUs a person's running jobs may hold at once. Returns the account."""
+    limit = parse_gpu_limit(value)
+    user = get_user(username)
+    if not user:
+        raise AccountError(f"There's no account called {username.strip()}. See everyone with: ravel user list")
+    with store.connect() as conn:
+        conn.execute("UPDATE users SET gpu_limit = ? WHERE id = ?", (limit, user["id"]))
+    return get_user(username)
+
+
+def gpu_limits() -> Dict[str, int]:
+    """Lowercase username -> limit, for everyone who has one."""
+    with store.connect() as conn:
+        rows = conn.execute("SELECT username, gpu_limit FROM users WHERE gpu_limit IS NOT NULL").fetchall()
+    return {row["username"].lower(): row["gpu_limit"] for row in rows}
+
+
+def describe_gpu_limit(user: Dict) -> str:
+    """A sentence like: maya can use up to 2 GPUs at a time."""
+    limit = user["gpu_limit"]
+    if limit is None:
+        return f"{user['username']} has no GPU limit."
+    if limit == 0:
+        return f"{user['username']} can only run jobs that need no GPU."
+    return f"{user['username']} can use up to {limit} GPU{'' if limit == 1 else 's'} at a time."
+
+
 # --- One-time links ----------------------------------------------------------
 
 def _hash_token(token: str) -> str:

@@ -225,7 +225,8 @@ def _init_db(conn: sqlite3.Connection) -> None:
             password_hash TEXT,
             created_at TEXT NOT NULL,
             invited_by TEXT,
-            password_set_at TEXT
+            password_set_at TEXT,
+            gpu_limit INTEGER
         );
         CREATE TABLE IF NOT EXISTS user_links (
             token_hash TEXT PRIMARY KEY,
@@ -251,7 +252,8 @@ def _init_db(conn: sqlite3.Connection) -> None:
         );
         """
     )
-    _set_schema_version(conn, 11)
+    _ensure_column(conn, "users", "gpu_limit", "INTEGER")  # NULL: no limit
+    _set_schema_version(conn, 12)
 
 
 def _trim_stored_output(conn: sqlite3.Connection) -> None:

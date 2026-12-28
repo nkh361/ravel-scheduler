@@ -131,6 +131,7 @@
       <nav aria-label="Main">
         <a href="/">Dashboard</a>
         <a href="/new">New job</a>
+        {% if actor and actor.role == "admin" %}<a href="/people">People</a>{% endif %}
         {% if actor %}<span class="who">Signed in as <strong>{{ actor.username }}</strong></span>{% endif %}
       </nav>
     </header>
