@@ -15,7 +15,7 @@ from ravel.store import (
     get_job_deps,
     purge_removed_jobs,
 )
-from ravel_web import logstream
+from ravel_web import errors, logstream
 from ravel_web.auth import acting_actor, init_auth, job_owner
 
 
@@ -27,6 +27,7 @@ def create_app(require_sign_in: bool = False) -> Flask:
     """
     app = Flask(__name__)
     init_auth(app, require_sign_in=require_sign_in)
+    errors.init_errors(app)
 
     @app.get("/")
     def index():
@@ -229,7 +230,7 @@ def create_app(require_sign_in: bool = False) -> Flask:
             return "", 204
         offset, skipped = logstream.start_offset(job_id, resume)
         return Response(
-            logstream.events(job_id, offset, skipped),
+            errors.guard_stream(logstream.events(job_id, offset, skipped)),
             mimetype="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",
@@ -274,7 +275,8 @@ def create_app(require_sign_in: bool = False) -> Flask:
         action carries ``"rerun_of": <job id>``, which links the two jobs in
         their history and needs permission to rerun that job.
 
-        201 with the queued job and its summary; 400 with ``errors``, one per
+        201 with the queued job and its summary (and a ``warning`` if the
+        scheduler couldn't be started); 400 with ``errors``, one per
         field, in plain words.
         """
         prepared = _prepare_start(request.get_json(silent=True))
@@ -288,14 +290,22 @@ def create_app(require_sign_in: bool = False) -> Flask:
         actor = job_owner()
         rerun_of = prepared.rerun_of
         job_id = add_job(**prepared.spec, owner=actor, submit_detail={"rerun_of": rerun_of} if rerun_of else None)
+        # It's queued now. Whatever else goes wrong mustn't look like a failure
+        # to start it, or people would run it twice.
         if rerun_of:
-            history.record(rerun_of, history.RERUN, actor, new_job=job_id)
-        _ensure_daemon()
-        return jsonify({
+            try:
+                history.record(rerun_of, history.RERUN, actor, new_job=job_id)
+            except Exception as exc:
+                errors.record(exc)
+        answer = {
             "job": _serialize_job(get_job(job_id)),
             "summary": prepared.summary,
             "message": f"Job {job_id} is queued.",
-        }), 201
+        }
+        warning = _scheduler_problem()
+        if warning:
+            answer["warning"] = warning
+        return jsonify(answer), 201
 
     @app.post("/api/jobs/check")
     def check_job():
@@ -347,9 +357,10 @@ def create_app(require_sign_in: bool = False) -> Flask:
         except actions.ActionRefused as exc:
             return _error(exc.message, exc.status)
         if action == permissions.UNDO_CANCEL:
-            _ensure_daemon()
+            _scheduler_problem()  # if it can't start, the job list says it isn't running
         data = {"job": _serialize_job(get_job(job_id)), "message": outcome.message, **outcome.extra}
         if not outcome.ok:
+            data["code"] = errors.record(outcome.problem) if outcome.problem else None
             data["error"] = outcome.message
             return jsonify(data), 500
         return jsonify(data)
@@ -465,6 +476,19 @@ def _ensure_daemon() -> None:
     """Start the daemon if it isn't running, so a queued job actually runs."""
     if not daemon_running():
         start_daemon()
+
+
+def _scheduler_problem() -> Optional[str]:
+    """Make sure the daemon runs; if it can't be started, what to tell people."""
+    try:
+        _ensure_daemon()
+    except Exception as exc:
+        code = errors.record(exc)
+        return (
+            "ravel's scheduler couldn't be started, so the job will wait until it is. "
+            f"Your admin can start it with: ravel daemon start (Code {code}.)"
+        )
+    return None
 
 
 def _error(message: str, status: int):

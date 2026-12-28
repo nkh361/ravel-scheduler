@@ -114,8 +114,13 @@ def _windows_kill_tree(pid: int, force: bool) -> None:
         procs = parent.children(recursive=True) + [parent]
     except psutil.NoSuchProcess:
         return
+    refused = False
     for proc in procs:
         try:
             proc.kill() if force else proc.terminate()
         except psutil.NoSuchProcess:
             pass
+        except psutil.AccessDenied:
+            refused = refused or proc.is_running()
+    if refused and not force:  # forcing ignores this on Unix too; callers check that it ended
+        raise PermissionError(f"not allowed to end process {pid}")

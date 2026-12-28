@@ -1354,7 +1354,7 @@ def test_stop_reports_when_process_cannot_be_ended(monkeypatch, tmp_path):
     result = CliRunner().invoke(cli_main, ["stop", job_id])
 
     assert result.exit_code == 1
-    assert "kill -9 4242" in result.output
+    assert ("taskkill /F /T /PID 4242" if os.name == "nt" else "kill -9 4242") in " ".join(result.output.split())
     assert get_job(job_id)["status"] == "stopped"
 
 
@@ -1407,7 +1407,7 @@ def test_runner_records_signal_as_negative(tmp_path):
 def test_runner_missing_command_records_127(tmp_path):
     proc, recorded = _run_wrapper(tmp_path, ["definitely-not-a-real-command-xyz"])
     assert recorded == 127
-    assert "could not start" in proc.stderr
+    assert "There's no program called definitely-not-a-real-command-xyz." in proc.stderr
 
 
 def _recovery_env(monkeypatch, tmp_path):

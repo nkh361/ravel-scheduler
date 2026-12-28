@@ -9,6 +9,7 @@ The exit file holds the command's return code as Popen reports it: 0 for
 success, N for ``exit(N)``, -N when killed by signal N, and 127 when the
 command couldn't be started at all.
 """
+import errno
 import os
 import signal
 import subprocess
@@ -42,6 +43,22 @@ def read_exit_code(exit_path: str) -> Optional[int]:
         return None
 
 
+def why_not_started(program: str, exc: OSError) -> str:
+    """This goes in the job's log, so it's for the person whose job it is."""
+    code = getattr(exc, "winerror", None) or exc.errno
+    if isinstance(exc, FileNotFoundError):
+        if os.path.exists(program):
+            return f"{program} is there, but the program its first line names isn't installed."
+        return f"There's no program called {program}. Check its name and that it's installed."
+    if code in (errno.ENOEXEC, 193):
+        return f"{program} isn't a program this machine can run. If it's a script, start it with its language, like python3 {program}."
+    if isinstance(exc, PermissionError):
+        return f"{program} isn't allowed to run. Check that it's a program, not a folder, and that you may run it."
+    if code in (errno.E2BIG, 206):
+        return "The command is too long for this machine."
+    return f"{program} couldn't be started (system error {code})."
+
+
 def main(argv: List[str]) -> int:
     if len(argv) < 3 or argv[1] != "--":
         print("usage: python -m ravel.runner <exit_file> -- <command...>", file=sys.stderr)
@@ -51,7 +68,7 @@ def main(argv: List[str]) -> int:
     try:
         child = subprocess.Popen(command)
     except OSError as exc:
-        print(f"ravel: could not start {command[0]!r}: {exc}", file=sys.stderr, flush=True)
+        print(f"ravel: {why_not_started(command[0], exc)}", file=sys.stderr, flush=True)
         write_exit_code(exit_path, 127)
         return 127
 

@@ -139,6 +139,16 @@ Web UI sign-in:
    - Through a reverse proxy: `X-Accel-Buffering: no` and `Cache-Control: no-cache`, and a `: still here` comment after 15 seconds without output.
    - Each stream closes after 5 minutes and the browser reconnects from where it was, so a long job doesn't hold one of the server's threads for good. Each open stream still holds a thread while it's open, so the production server (B4, #34) needs enough threads for the job pages actors keep open.
 
+## Errors in the web UI
+No exception text or traceback goes into a page or an API answer. `ravel_web/errors.py` handles whatever the endpoints don't:
+1. Problems with a known cause (`known_cause`: a busy, full, unreadable or damaged database, a full disk, files ravel can't open) are `503` in plain words with a next step.
+2. Anything else is `500` with a six-character code. `record(exc)` writes the time, request, actor and traceback under that code to `web.log` in ravel's folder (readable only by ravel's user where the system supports it; it moves to `web.log.1` at 2 MB), and a line to the terminal. The same problem keeps its code for 10 minutes and is logged once. Queries and account-link secrets are left out of the request line.
+3. API answers are `{"error": <words>, "code": <code, if any>}`; pages use `templates/error.html`, which must not need the database. 404, 405 and other refusals go the same way.
+4. A log stream that fails sends a `problem` event, `{"error"}`, and ends; the page shows it and tries again.
+5. Once a job is queued, `POST /api/jobs` answers `201` even if the scheduler can't be started, with the reason in `warning`, so nobody starts it twice.
+
+Outside the web server: a job the daemon can't run gets a plain reason (`daemon._why_not_run`) and its traceback goes to `daemon.log` under the job's ID. `runner.why_not_started` words what the job's log says when its program can't start. Recipe problems never quote the YAML library. A program's own output, tracebacks included, is shown as it is: that's the job's log.
+
 ## Live Log Files
 While a job is running, its stdout and stderr are written in real time to `~/.ravel/logs/<job_id>.log` (both streams are merged into one file). This powers `ravel tail --follow`.
 
