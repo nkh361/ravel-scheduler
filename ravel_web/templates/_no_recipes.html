@@ -1,0 +1,64 @@
+{# What to do when there are no recipes, for whoever is looking. Include it once, hidden, and show it
+   with NoRecipes.show(data), given GET /api/recipes' answer. Needs
+   recipe_help = {is_admin, directory, sample}, and the page's .button styles. #}
+<style>
+  #no-recipes ol { margin: 10px 0 0; padding-left: 22px; }
+  #no-recipes li { margin: 0 0 10px; overflow-wrap: anywhere; }
+  #no-recipes pre { background: var(--field); border: 1px solid var(--edge); border-radius: 8px; padding: 12px; margin: 8px 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #no-recipes h3 { font-size: 16px; margin: 0; }
+  #no-recipes p { margin: 6px 0 0; }
+</style>
+<div id="no-recipes" hidden>
+  {% if recipe_help.is_admin %}
+  <div id="recipes-broken" hidden>
+    <h3>No recipe can be used yet</h3>
+    <p>There are recipe files, but each one has a problem. {% if on_jobs_page %}The top of this page{% else %}The <a href="/">Jobs page</a>{% endif %} says what to fix. Save the file and it shows up here by itself.</p>
+  </div>
+  <div id="recipes-missing">
+    <h3>Add your first recipe</h3>
+    <p>A recipe is a small file that turns a command into a form, so nobody has to type it.</p>
+    <ol>
+      <li>On the machine ravel runs on, open the folder <code>{{ recipe_help.directory }}</code>. Create it if it isn't there.</li>
+      <li>
+        Save this in it as <code>hello.yaml</code>:
+        <pre id="sample-recipe" tabindex="0" aria-label="Sample recipe">{{ recipe_help.sample }}</pre>
+        <button type="button" class="button" id="copy-sample">Copy</button> <span id="sample-copied" role="status"></span>
+      </li>
+      <li>That's it: the recipe shows up here by itself. Change its command and fields to make it your own.</li>
+    </ol>
+  </div>
+  {% else %}
+  <h3>Ask your admin to add a recipe</h3>
+  <p>Recipes are ready-made jobs you start by filling in a form. There aren't any yet; new ones show up here by themselves.</p>
+  {% endif %}
+</div>
+<script>
+  const NoRecipes = {
+    /** Shows or hides the help. Returns true if there's no recipe to use. */
+    show(data, visible = true) {
+      const none = !(data.recipes || []).length;
+      document.getElementById("no-recipes").hidden = !(none && visible);
+      const broken = document.getElementById("recipes-broken");
+      if (broken) {
+        broken.hidden = !(data.problems || []).length;
+        document.getElementById("recipes-missing").hidden = !broken.hidden;
+      }
+      return none;
+    },
+  };
+  if (document.getElementById("copy-sample")) {
+    document.getElementById("copy-sample").addEventListener("click", async () => {
+      const sample = document.getElementById("sample-recipe");
+      let copied = false;
+      try {
+        await navigator.clipboard.writeText(sample.textContent);
+        copied = true;
+      } catch (e) {
+        // Over plain http browsers offer no clipboard: select it and copy the old way.
+        window.getSelection().selectAllChildren(sample);
+        try { copied = document.execCommand("copy"); } catch (e2) { /* it stays selected */ }
+      }
+      document.getElementById("sample-copied").textContent = copied ? "Copied." : "It's selected: press Ctrl+C to copy.";
+    });
+  }
+</script>

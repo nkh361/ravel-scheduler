@@ -133,7 +133,8 @@
       .label[data-tone="bad"]::before { background: var(--fail); }
       .note { display: block; color: var(--muted); font-size: 14px; }
       .empty { padding: 24px 0; }
-      .empty p { margin: 0 0 12px; }
+      .empty > p { margin: 0 0 12px; max-width: 640px; }
+      .empty-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0 0; }
       .more { display: flex; gap: 16px; align-items: center; margin: 16px 0 0; }
 
       /* This computer */
@@ -198,7 +199,12 @@
             </thead>
             <tbody id="rows"></tbody>
           </table>
-          <div class="empty" id="empty"><p id="empty-text">Loading…</p><div id="empty-action"></div></div>
+          <div class="empty" id="empty">
+            <h2 id="empty-title" hidden></h2>
+            <p id="empty-text">Loading…</p>
+            {% with on_jobs_page = true %}{% include "_no_recipes.html" %}{% endwith %}
+            <div class="empty-actions" id="empty-action"></div>
+          </div>
           <div class="more" id="more" hidden>
             <button type="button" class="button" id="show-more">Show more</button>
             <span class="muted" id="showing"></span>
@@ -229,7 +235,7 @@
 
       const $ = (id) => document.getElementById(id);
       const view = { who: SETTINGS.tabs ? "mine" : "everyone", show: "all", q: "", limit: PAGE };
-      const state = { seq: 0, timer: null, searchTimer: null, rows: new Map(), movedAt: 0 };
+      const state = { seq: 0, timer: null, searchTimer: null, rows: new Map(), movedAt: 0, list: null, recipes: null };
 
       // Names, commands and owners come from other actors: always textContent, never as HTML.
       function el(tag, attrs = {}, ...children) {
@@ -404,7 +410,9 @@
         JobActions.update(job);
       }
 
-      function renderJobs({ jobs, total }) {
+      function renderJobs(data) {
+        const { jobs, total } = data;
+        state.list = data;
         const rows = new Map();
         for (const job of jobs) {
           const row = state.rows.get(job.id) || makeRow();
@@ -428,27 +436,60 @@
         setText($("showing"), `Showing ${jobs.length} of ${total}.${jobs.length >= MAX ? " Search to find older ones." : ""}`);
       }
 
+      // What each list is for, said when there's nothing in it.
+      const EMPTY = {
+        all: ["No jobs here", "Jobs show here from when they're added until they're removed."],
+        waiting: ["Nothing is waiting", "Jobs show here from when they're added until they start."],
+        running: ["Nothing is running", "Jobs show here while they run."],
+        finished: ["No finished jobs", "Jobs that end without a problem show here."],
+        failed: ["No failed jobs", "Jobs that end with an error show here, and so do jobs that can't run because one they depend on didn't finish."],
+        stopped: ["No stopped jobs", "Jobs that someone stops or cancels show here."],
+        removed: ["No removed jobs", "Jobs that people remove show here for {{ restore_days }} days, so you can restore them."],
+      };
+
       function renderEmpty() {
-        const filter = view.show === "all" ? "" : `${view.show} `;
         const mine = SETTINGS.tabs && view.who === "mine";
-        let text, action;
+        const everyone = ["See everyone's jobs", () => { change({ who: "everyone" }); $("tab-everyone").focus(); }];
+        const showAll = ["Show all", () => { change({ show: "all" }); $("show-all").focus(); }];
+        let [title, text] = EMPTY[view.show];
+        let actions = [], noRecipes = false;
         if (view.q) {
-          text = `No ${filter}jobs${mine ? " of yours" : ""} match “${view.q}”.`;
-          action = ["Clear search", () => { $("search").value = ""; change({ q: "" }); $("search").focus(); }];
-        } else if (filter) {
-          text = mine ? `You have no ${filter}jobs.` : `There are no ${filter}jobs.`;
-          action = ["Show all", () => { change({ show: "all" }); $("show-all").focus(); }];
+          const kind = view.show === "all" ? "" : `${view.show} `;
+          title = `No ${kind}jobs${mine ? " of yours" : ""} match “${view.q}”`;
+          text = "Search looks at recipe names, commands and job IDs.";
+          actions = [["Clear search", () => { $("search").value = ""; change({ q: "" }); $("search").focus(); }]];
+          if (view.show !== "all") actions.push(showAll);
+        } else if (view.show !== "all") {
+          if (mine) text = `${text} This is only yours: Everyone has the rest.`;
+          actions = [showAll];
+        } else if (state.list.first_visit) {
+          if (!state.recipes) return; // still finding out whether there's a recipe to point at
+          noRecipes = !state.recipes.recipes.length;
+          title = "Start your first job";
+          text = noRecipes
+            ? "Jobs start from recipes, so you need one of those first."
+            : "Choose a recipe, fill in a few details and press Run. Your jobs show here, with how each one is doing.";
+          actions = noRecipes ? [] : [["Choose a recipe", "/new", "primary"]];
+          if (noRecipes && SETTINGS.can_type_commands) actions.push(["Type a command instead", "/new#command"]);
+          if (mine) actions.push(everyone);
         } else {
-          text = mine ? "You haven't started any jobs yet. New job starts one." : "There are no jobs yet. New job starts one.";
-          if (mine) action = ["See everyone's jobs", () => { change({ who: "everyone" }); $("tab-everyone").focus(); }];
+          actions = [["Start a job", "/new", "primary"]];
+          if (mine) actions.push(everyone);
         }
-        if ($("empty-text").textContent === text) return;
+        NoRecipes.show(state.recipes || { recipes: [] }, noRecipes);
+        const key = JSON.stringify([title, text, actions]);
+        if ($("empty").dataset.key === key) return;
+        $("empty").dataset.key = key;
+        $("empty-title").hidden = false;
+        $("empty-title").textContent = title;
         $("empty-text").textContent = text;
-        $("empty-action").replaceChildren();
-        if (!action) return;
-        const button = el("button", { type: "button", class: "button" }, action[0]);
-        button.addEventListener("click", action[1]);
-        $("empty-action").append(button);
+        $("empty-action").replaceChildren(...actions.map(([label, does, style]) => {
+          const attrs = { class: `button ${style || ""}`.trim() };
+          if (typeof does === "string") return el("a", { ...attrs, href: does }, label);
+          const button = el("button", { ...attrs, type: "button" }, label);
+          button.addEventListener("click", does);
+          return button;
+        }));
       }
 
       // --- This machine ------------------------------------------------------------
@@ -485,7 +526,9 @@
       // Only admins are sent recipe problems; they're the ones who can fix them.
       async function loadRecipeProblems() {
         try {
-          const { problems = [], directory } = await getJson("/api/recipes");
+          state.recipes = await getJson("/api/recipes");
+          if (state.list && !state.list.jobs.length) renderEmpty();
+          const { problems = [], directory } = state.recipes;
           $("recipe-problems").hidden = problems.length === 0;
           const one = problems.length === 1;
           if (problems.length) $("recipe-problems").replaceChildren(
@@ -494,7 +537,8 @@
             el("ul", {}, ...problems.map((p) => el("li", {}, el("code", {}, p.file), `: ${p.message}`))),
           );
         } catch (e) { /* tried again below */ }
-        setTimeout(loadRecipeProblems, RECIPES_POLL_MS);
+        const none = state.recipes && !state.recipes.recipes.length;
+        setTimeout(loadRecipeProblems, none ? POLL_MS : RECIPES_POLL_MS);
       }
 
       setUpControls();

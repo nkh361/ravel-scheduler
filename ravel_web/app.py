@@ -32,7 +32,12 @@ def create_app(require_sign_in: bool = False) -> Flask:
     def index():
         actor = acting_actor()
         # Without accounts every job is this computer's user's, so there's no "mine" to pick.
-        return render_template("index.html", settings={"tabs": not (actor or {}).get("local")}, **_action_settings(actor))
+        return render_template(
+            "index.html",
+            settings={"tabs": not (actor or {}).get("local"), "can_type_commands": _can_type(actor)},
+            recipe_help=_recipe_help(actor),
+            **_action_settings(actor),
+        )
 
     @app.get("/new")
     def new_job():
@@ -42,13 +47,13 @@ def create_app(require_sign_in: bool = False) -> Flask:
         return render_template(
             "new_job.html",
             settings={
-                "can_type_commands": not permissions.start_problem(actor, permissions.COMMAND),
+                "can_type_commands": _can_type(actor),
                 "max_priority": permissions.MEMBER_MAX_PRIORITY if role == accounts.MEMBER else None,
                 "default_gpus": 1,
                 "default_time_limit": jobspec.DEFAULT_TIME_LIMIT,
-                "is_admin": role == accounts.ADMIN,
                 "rerun": request.args.get("rerun") or None,
             },
+            recipe_help=_recipe_help(actor),
         )
 
     @app.get("/jobs/<job_id>")
@@ -125,6 +130,7 @@ def create_app(require_sign_in: bool = False) -> Flask:
         Answers with ``jobs``, the ``total`` that match, ``counts`` for every
         filter and whether the ``scheduler`` is running.
 
+        ``first_visit`` is true if there has never been a job (of theirs, for ``mine``).
         Each job has the one ``action`` its row offers this actor, if any.
 
         Removed jobs are left out; admins can list only those with
@@ -150,6 +156,7 @@ def create_app(require_sign_in: bool = False) -> Flask:
             "jobs": [{**_serialize_job(j), **{key: j[key] for key in extra}, "action": _row_action(actor, j)} for j in found["jobs"]],
             "total": found["total"],
             "counts": found["counts"],
+            "first_visit": not found["counts"]["all"] and joblist.never_had_jobs(job_owner(), who),
             "scheduler": "running" if daemon_running() else "stopped",
         })
 
@@ -404,6 +411,18 @@ def _prepare_start(body) -> _Prepared:
     if errors:
         return _Prepared(errors=errors, rerun_of=rerun_of)
     return _Prepared(spec=spec, summary=jobspec.summarize(spec, recipe_name), rerun_of=rerun_of)
+
+
+def _can_type(actor) -> bool:
+    return not permissions.start_problem(actor, permissions.COMMAND)
+
+
+def _recipe_help(actor) -> dict:
+    """What templates/_no_recipes.html needs: only admins can add recipes, so
+    only they get the folder and a sample to put in it."""
+    if (actor or {}).get("role") != accounts.ADMIN:
+        return {"is_admin": False}
+    return {"is_admin": True, "directory": recipes.recipes_dir(), "sample": recipes.SAMPLE_RECIPE}
 
 
 def _action_settings(actor) -> dict:

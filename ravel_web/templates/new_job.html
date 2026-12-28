@@ -197,10 +197,11 @@
         <form id="job-form" novalidate>
           <section id="pane-recipe" role="tabpanel" aria-labelledby="tab-recipe">
             <fieldset>
-              <legend>What do you want to run?</legend>
+              <legend id="recipes-title">What do you want to run?</legend>
               <div class="recipes" id="recipes"><p class="empty">Loading recipes…</p></div>
               <p class="field-error" id="err-recipe"></p>
             </fieldset>
+            {% include "_no_recipes.html" %}
             <div id="recipe-fields"></div>
           </section>
 
@@ -272,6 +273,7 @@
       const SETTINGS = {{ settings | tojson }};
       const OPTIONS = ["gpus", "time_limit", "retries", "priority"];
       const CHECK_DELAY_MS = 300;
+      const NO_RECIPES_POLL_MS = 5000;
 
       const state = {
         kind: "recipe",
@@ -280,6 +282,7 @@
         touched: new Set(),
         showAll: false,
         rerunOf: null,
+        noRecipes: false,
         checkSeq: 0,
         timer: null,
       };
@@ -331,6 +334,7 @@
           $(`pane-${name}`).hidden = !selected;
         }
         if (focus) $(`tab-${kind}`).focus();
+        showRunControls();
         if (kind === "command") setOptionDefaults(SETTINGS.default_gpus, SETTINGS.default_time_limit);
         else if (state.recipe) setOptionDefaults(state.recipe.gpus, state.recipe.time_limit || SETTINGS.default_time_limit);
         resetErrors();
@@ -358,23 +362,29 @@
 
       // --- Recipes ---------------------------------------------------------
 
+      // With no recipe to run, the recipe tab shows what to do about it, not a Run button.
+      function showRunControls() {
+        const nothing = state.noRecipes && state.kind === "recipe";
+        for (const id of ["recipes-title", "more", "summary", "run"]) $(id).hidden = nothing;
+      }
+
       async function loadRecipes() {
-        const { data } = await api("GET", "/api/recipes");
+        let data;
+        try {
+          ({ data } = await api("GET", "/api/recipes"));
+        } catch (e) {
+          if (e.message !== "signed out") setTimeout(loadRecipes, NO_RECIPES_POLL_MS);
+          return;
+        }
         const list = $("recipes");
+        state.noRecipes = NoRecipes.show(data);
+        showRunControls();
         list.replaceChildren();
         for (const recipe of data.recipes || []) state.recipes[recipe.id] = recipe;
         const recipes = Object.values(state.recipes);
         if (!recipes.length) {
-          const message = el("p", { class: "empty" });
-          message.textContent = "There are no recipes yet. ";
-          if (SETTINGS.is_admin && data.directory) {
-            message.append("Add recipe files to ", el("code", {}, data.directory), ", then reload this page.");
-          } else {
-            message.append("Ask your admin to add some.");
-          }
-          if (SETTINGS.can_type_commands) message.append(" You can also use the Command tab.");
-          list.append(message);
-          $("summary").textContent = "There's nothing to run from a recipe yet.";
+          // Look again soon, so a new recipe shows up without a reload.
+          setTimeout(loadRecipes, NO_RECIPES_POLL_MS);
           return;
         }
         recipes.forEach((recipe) => {
@@ -691,6 +701,7 @@
         setUpOptions();
         $("job-form").addEventListener("submit", run);
         $("again").addEventListener("click", startAnother);
+        if (window.location.hash === "#command" && SETTINGS.can_type_commands) setKind("command", false);
         await loadRecipes();
         if (SETTINGS.rerun) await loadRerun(SETTINGS.rerun);
       }

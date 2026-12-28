@@ -24,6 +24,7 @@ Fast, local GPU scheduler with a shared, cross-terminal job queue and daemon.
    - `ravel daemon start`
 2. Launch the web UI:
    - `ravel web --host 127.0.0.1 --port 8000`
+   - With no jobs yet, the front page says how to start your first one. With no recipes yet, it shows admins a sample to copy.
    - It prints its address and the folder its jobs, accounts and recipes are in. Ctrl+C stops it.
 3. Open your browser:
    - `http://127.0.0.1:8000`

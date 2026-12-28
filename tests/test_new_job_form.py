@@ -229,7 +229,6 @@ def test_members_get_recipes_only_and_a_priority_cap(team):
         "max_priority": 5,
         "default_gpus": 1,
         "default_time_limit": 86400,
-        "is_admin": False,
         "rerun": None,
     }
 
@@ -237,7 +236,7 @@ def test_members_get_recipes_only_and_a_priority_cap(team):
 def test_power_users_and_admins_get_the_command_tab(team):
     assert _settings(_client("priya").get("/new").text)["can_type_commands"] is True
     settings = _settings(_client("root").get("/new").text)
-    assert settings["can_type_commands"] is True and settings["max_priority"] is None and settings["is_admin"] is True
+    assert settings["can_type_commands"] is True and settings["max_priority"] is None
 
 
 def test_single_user_install_can_do_everything():
