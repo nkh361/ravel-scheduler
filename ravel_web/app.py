@@ -4,7 +4,7 @@ from typing import Optional
 from flask import Flask, Response, jsonify, make_response, render_template, request
 import psutil
 
-from ravel import accounts, actions, explain, history, jobspec, permissions, recipes
+from ravel import accounts, actions, explain, history, joblist, jobspec, permissions, recipes
 from ravel.daemon import daemon_running, start_daemon
 from ravel.store import add_job, count_jobs_by_status, get_job, get_job_deps, list_jobs, purge_removed_jobs
 from ravel_web import logstream
@@ -22,7 +22,9 @@ def create_app(require_sign_in: bool = False) -> Flask:
 
     @app.get("/")
     def index():
-        return render_template("index.html")
+        actor = acting_actor()
+        # Without accounts every job is this computer's user's, so there's no "mine" to pick.
+        return render_template("index.html", settings={"tabs": not (actor or {}).get("local")})
 
     @app.get("/new")
     def new_job():
@@ -102,18 +104,39 @@ def create_app(require_sign_in: bool = False) -> Flask:
 
     @app.get("/api/jobs")
     def jobs():
-        """Jobs, oldest first. Removed jobs are left out; admins can list only
-        those with ``?removed=1``, to restore one."""
-        statuses = _parse_statuses(request.args.get("status"))
-        limit = int(request.args.get("limit", "50"))
+        """A job list (see ravel/joblist.py): running jobs, then waiting ones in
+        the order they'll start, then the rest, latest first.
+
+        ``?who=mine`` for the actor's own jobs or ``everyone`` (the default),
+        ``show`` one of joblist.FILTERS, ``q`` to search, ``limit`` up to 500.
+        Answers with ``jobs``, the ``total`` that match, ``counts`` for every
+        filter and whether the ``scheduler`` is running.
+
+        Removed jobs are left out; admins can list only those with
+        ``?removed=1``, to restore one."""
+        limit = min(max(request.args.get("limit", joblist.DEFAULT_LIMIT, type=int), 1), joblist.MAX_LIMIT)
         removed = request.args.get("removed") in ("1", "true", "yes")
         if removed:
             actor = acting_actor()
             if not actor or actor.get("role") != accounts.ADMIN:
                 return _error("Only admins can see removed jobs.", 403)
             purge_removed_jobs()
-        jobs = list_jobs(statuses, removed=removed)[:limit]
-        return jsonify({"jobs": [_serialize_job(j) for j in jobs]})
+            jobs = list_jobs(removed=True)[:limit]
+            return jsonify({"jobs": [_serialize_job(j) for j in jobs]})
+        who = request.args.get("who", joblist.EVERYONE)
+        show = request.args.get("show") or None
+        if who not in (joblist.MINE, joblist.EVERYONE):
+            return _error("Jobs can be listed for \"mine\" or \"everyone\".", 400)
+        if show and show not in joblist.FILTERS:
+            return _error(f"Jobs can be filtered by {', '.join(joblist.FILTERS)}.", 400)
+        found = joblist.job_list(job_owner(), who, show, request.args.get("q", ""), limit)
+        extra = ("name", "label", "tone", "note", "added")
+        return jsonify({
+            "jobs": [{**_serialize_job(j), **{key: j[key] for key in extra}} for j in found["jobs"]],
+            "total": found["total"],
+            "counts": found["counts"],
+            "scheduler": "running" if daemon_running() else "stopped",
+        })
 
     @app.get("/api/jobs/<job_id>")
     def job_detail(job_id: str):
@@ -453,12 +476,6 @@ def _serialize_job_detail(job: dict) -> dict:
         "retried_from": job.get("retried_from"),
         "depends_on": deps,
     }
-
-
-def _parse_statuses(value: Optional[str]) -> Optional[list[str]]:
-    if not value:
-        return None
-    return [s for s in value.split(",") if s]
 
 
 def _gpu_stats() -> list[dict]:

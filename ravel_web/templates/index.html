@@ -4,324 +4,475 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="csrf-token" content="{{ csrf_token }}" />
-    <title>Ravel Dashboard</title>
+    <title>Jobs · Ravel</title>
     <style>
       :root {
-        --bg: #0f1115;
         --panel: #151a22;
+        --field: #0f141c;
         --text: #e6e6e6;
         --muted: #a0a7b4;
         --accent: #45c0a5;
         --warn: #f5c84b;
         --fail: #f26b6b;
+        --line: #232a3a;
+        --edge: #2a3346;
       }
       * { box-sizing: border-box; }
       body {
         margin: 0;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+        font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        font-size: 16px;
+        line-height: 1.5;
         background: radial-gradient(80% 60% at 10% 10%, #1b2230 0%, #0f1115 60%);
         color: var(--text);
         min-height: 100vh;
       }
       header {
-        padding: 20px 28px;
-        border-bottom: 1px solid #202634;
         display: flex;
-        gap: 12px;
+        flex-wrap: wrap;
+        gap: 12px 20px;
         align-items: center;
         justify-content: space-between;
+        padding: 16px 24px;
+        border-bottom: 1px solid var(--line);
       }
-      .title {
-        font-weight: 700;
-        letter-spacing: 1px;
-      }
-      .meta {
-        color: var(--muted);
-        font-size: 12px;
-      }
-      .grid {
-        display: grid;
-        gap: 16px;
-        padding: 20px 28px 28px;
-        grid-template-columns: 1.1fr 1fr;
-      }
+      .brand { font-weight: 700; letter-spacing: 1px; color: var(--muted); }
+      .account { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 0; color: var(--muted); font-size: 14px; }
+      .account strong { color: var(--text); }
+      a { color: var(--accent); }
+      main { max-width: 1200px; margin: 0 auto; padding: 24px; }
+      h1 { font-size: 26px; margin: 0; }
+      h2 { font-size: 18px; margin: 0 0 10px; }
+      [hidden] { display: none !important; }
+      :focus-visible { outline: 3px solid rgba(69, 192, 165, 0.5); outline-offset: 2px; }
+      .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+      .title-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin: 0 0 16px; }
       .panel {
         background: var(--panel);
-        border: 1px solid #232a3a;
-        border-radius: 12px;
-        padding: 16px;
-        box-shadow: 0 10px 24px rgba(0,0,0,0.2);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 20px 24px;
+        margin: 0 0 16px;
+        box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25);
       }
-      .new-job {
-        color: #0f1115;
-        background: var(--accent);
-        font-weight: 700;
-        text-decoration: none;
-        border-radius: 8px;
-        padding: 8px 14px;
-      }
-      .new-job:focus-visible { outline: 3px solid rgba(69, 192, 165, 0.5); outline-offset: 2px; }
-      .header-right { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
-      .account { display: flex; align-items: center; gap: 10px; margin: 0; }
-      .account strong { color: var(--text); }
-      .counts {
-        display: flex;
-        gap: 12px;
-        flex-wrap: wrap;
-      }
-      .filters {
-        display: flex;
-        gap: 8px;
-        flex-wrap: wrap;
-        margin-top: 12px;
-      }
-      .filter-btn {
-        background: #1c2433;
-        border: 1px solid #2a3346;
-        border-radius: 999px;
-        padding: 6px 12px;
-        font-size: 12px;
-        color: var(--muted);
-        cursor: pointer;
-        transition: all 0.15s ease;
-      }
-      .filter-btn.active {
+      .notice { border: 1px solid var(--warn); border-radius: 8px; padding: 12px 16px; margin: 0 0 16px; overflow-wrap: anywhere; }
+      .notice ul { margin: 6px 0 0; padding-left: 18px; }
+      .muted { color: var(--muted); font-size: 14px; }
+      code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; }
+
+      .button {
+        display: inline-flex;
+        align-items: center;
+        font: inherit;
         color: var(--text);
-        border-color: var(--accent);
-        box-shadow: 0 0 0 2px rgba(69, 192, 165, 0.2);
-      }
-      .pill {
-        background: #1c2433;
-        border: 1px solid #2a3346;
-        border-radius: 999px;
-        padding: 6px 12px;
-        font-size: 12px;
-        color: var(--muted);
-      }
-      .pill strong { color: var(--text); }
-      .bar {
-        height: 8px;
-        background: #232a3a;
-        border-radius: 999px;
-        overflow: hidden;
-        margin-top: 6px;
-      }
-      .bar > span {
-        display: block;
-        height: 100%;
-        background: var(--accent);
-      }
-      table {
-        width: 100%;
-        border-collapse: collapse;
-        font-size: 12px;
-      }
-      th, td {
-        text-align: left;
-        padding: 6px 4px;
-        border-bottom: 1px solid #202634;
-      }
-      th {
-        color: var(--muted);
-        font-weight: 600;
-      }
-      .status-running { color: var(--accent); }
-      .status-queued { color: var(--muted); }
-      .status-failed { color: var(--fail); }
-      .status-blocked { color: var(--warn); }
-      .status-done { color: var(--accent); }
-      .status-stopped, .status-canceled { color: var(--warn); }
-      td a { color: var(--accent); }
-      .empty {
-        color: var(--muted);
-        font-size: 12px;
-      }
-      .recipe-problems {
-        margin: 0 24px 16px;
-        padding: 12px 16px;
-        border: 1px solid var(--warn);
+        background: none;
+        border: 1px solid var(--edge);
         border-radius: 8px;
-        font-size: 13px;
+        padding: 9px 18px;
+        min-height: 44px;
+        cursor: pointer;
+        text-decoration: none;
       }
-      .recipe-problems ul { margin: 6px 0 0; padding-left: 18px; }
-      .recipe-problems code { font-size: 12px; }
-      @media (max-width: 960px) {
-        .grid { grid-template-columns: 1fr; }
+      .button.primary { color: #0f1115; background: var(--accent); border-color: var(--accent); font-weight: 600; }
+
+      /* Whose jobs */
+      [role="tablist"] { display: flex; gap: 6px; margin: 0 0 16px; border-bottom: 1px solid var(--line); }
+      [role="tab"] {
+        font: inherit;
+        color: var(--muted);
+        background: none;
+        border: 0;
+        border-bottom: 3px solid transparent;
+        padding: 10px 14px;
+        min-height: 44px;
+        cursor: pointer;
+      }
+      [role="tab"][aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+
+      /* Filters and search */
+      .controls { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; margin: 0 0 14px; }
+      .filters { display: flex; flex-wrap: wrap; gap: 8px; }
+      .filter {
+        font: inherit;
+        font-size: 14px;
+        color: var(--muted);
+        background: var(--field);
+        border: 1px solid var(--edge);
+        border-radius: 999px;
+        padding: 6px 14px;
+        min-height: 36px;
+        cursor: pointer;
+      }
+      .filter[aria-pressed="true"] { color: var(--text); border-color: var(--accent); background: rgba(69, 192, 165, 0.12); }
+      #search {
+        font: inherit;
+        color: var(--text);
+        background: var(--field);
+        border: 1px solid var(--edge);
+        border-radius: 8px;
+        padding: 8px 12px;
+        min-height: 44px;
+        width: 320px;
+        max-width: 100%;
+      }
+
+      /* The list */
+      table { width: 100%; border-collapse: collapse; }
+      th, td { text-align: left; vertical-align: top; padding: 12px 12px 12px 0; border-bottom: 1px solid var(--line); }
+      th { color: var(--muted); font-weight: 600; font-size: 14px; }
+      .job { width: 50%; overflow-wrap: anywhere; }
+      .job a { font-weight: 600; }
+      .command { display: block; color: var(--muted); font-size: 13px; }
+      .label { font-weight: 600; }
+      .label::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px; background: var(--edge); }
+      .label[data-tone="active"]::before, .label[data-tone="good"]::before { background: var(--accent); }
+      .label[data-tone="waiting"]::before { background: var(--warn); }
+      .label[data-tone="bad"]::before { background: var(--fail); }
+      .note { display: block; color: var(--muted); font-size: 14px; }
+      .empty { padding: 24px 0; }
+      .empty p { margin: 0 0 12px; }
+      .more { display: flex; gap: 16px; align-items: center; margin: 16px 0 0; }
+
+      /* This computer */
+      .meters { display: grid; gap: 14px 24px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+      .bar { height: 8px; background: var(--line); border-radius: 999px; overflow: hidden; margin: 6px 0 0; }
+      .bar > span { display: block; height: 100%; background: var(--accent); }
+
+      @media (max-width: 700px) {
+        header, main { padding: 14px; }
+        .panel { padding: 16px; }
+        .search { width: 100%; }
+        #search { width: 100%; }
+        .job { width: auto; }
+        thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+        table, tbody, tr, td { display: block; width: auto; }
+        tr { border-bottom: 1px solid var(--line); padding: 12px 0; }
+        td { border: 0; padding: 0 0 4px; }
+        td[data-name]::before { content: attr(data-name) " "; color: var(--muted); font-size: 14px; }
       }
     </style>
   </head>
   <body>
     <header>
-      <div>
-        <div class="title">RAVEL DASHBOARD</div>
-        <div class="meta" id="meta"></div>
-        <div class="filters" id="filters"></div>
-      </div>
-      <div class="header-right">
-        <a class="new-job" href="/new">+ New job</a>
-        {% if actor %}
-        <form class="account" method="post" action="{{ url_for('logout') }}">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-          <span class="meta">Signed in as <strong>{{ actor.username }}</strong> ({{ actor.role_label }})</span>
-          <button type="submit" class="filter-btn">Sign out</button>
-        </form>
-        {% endif %}
-        <div class="counts" id="counts"></div>
-      </div>
+      <span class="brand">RAVEL</span>
+      {% if actor %}
+      <form class="account" method="post" action="{{ url_for('logout') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <span>Signed in as <strong>{{ actor.username }}</strong> ({{ actor.role_label }})</span>
+        <button type="submit" class="button">Sign out</button>
+      </form>
+      {% endif %}
     </header>
-    <div class="recipe-problems" id="recipe-problems" hidden></div>
-    <div class="grid">
-      <div class="panel">
-        <h3>Resources</h3>
-        <div id="resources"></div>
+
+    <main>
+      <div class="title-row">
+        <h1>Jobs</h1>
+        <a class="button primary" href="/new">New job</a>
       </div>
-      <div class="panel">
-        <h3>Running + Queued</h3>
-        <div id="jobs"></div>
-      </div>
-    </div>
+
+      <div class="notice" id="problem" role="status" hidden></div>
+      <div class="notice" id="recipe-problems" hidden></div>
+
+      <section class="panel" aria-label="Jobs">
+        {% if settings.tabs %}
+        <div role="tablist" aria-label="Whose jobs">
+          <button type="button" role="tab" id="tab-mine" aria-controls="list" aria-selected="true">My jobs</button>
+          <button type="button" role="tab" id="tab-everyone" aria-controls="list" aria-selected="false" tabindex="-1">Everyone</button>
+        </div>
+        {% endif %}
+        <div class="controls">
+          <div class="filters" id="filters" role="group" aria-label="Show"></div>
+          <div class="search">
+            <label class="sr-only" for="search">Search by recipe name or command</label>
+            <input type="search" id="search" placeholder="Search by recipe name or command" autocomplete="off" spellcheck="false" maxlength="200" />
+          </div>
+        </div>
+
+        <div id="list"{% if settings.tabs %} role="tabpanel" aria-labelledby="tab-mine"{% endif %}>
+          <table id="table" hidden>
+            <thead>
+              <tr><th scope="col">Job</th><th scope="col">Status</th><th scope="col">Started by</th><th scope="col">Added</th></tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+          <div class="empty" id="empty"><p id="empty-text">Loading…</p><div id="empty-action"></div></div>
+          <div class="more" id="more" hidden>
+            <button type="button" class="button" id="show-more">Show more</button>
+            <span class="muted" id="showing"></span>
+          </div>
+        </div>
+        <p class="sr-only" id="announce" aria-live="polite"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="machine-title">
+        <h2 id="machine-title">This machine</h2>
+        <div class="meters" id="meters"></div>
+      </section>
+    </main>
+
     <script>
-      // Job fields come from other actors: never insert them as HTML.
-      function esc(value) {
-        return String(value).replace(/[&<>"']/g, (c) => ({
-          "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-        })[c]);
+      const SETTINGS = {{ settings | tojson }};
+      const FILTERS = [["all", "All"], ["waiting", "Waiting"], ["running", "Running"], ["finished", "Finished"], ["failed", "Failed"], ["stopped", "Stopped"]];
+      const PAGE = 50;
+      const MAX = 500;
+      const POLL_MS = 3000;
+      const MACHINE_POLL_MS = 5000;
+      const RECIPES_POLL_MS = 15000;
+      const SEARCH_DELAY_MS = 250;
+
+      const $ = (id) => document.getElementById(id);
+      const view = { who: SETTINGS.tabs ? "mine" : "everyone", show: "all", q: "", limit: PAGE };
+      const state = { seq: 0, timer: null, searchTimer: null, rows: new Map() };
+
+      // Names, commands and owners come from other actors: always textContent, never as HTML.
+      function el(tag, attrs = {}, ...children) {
+        const node = document.createElement(tag);
+        for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+        node.append(...children);
+        return node;
+      }
+
+      function setText(node, text) {
+        if (node.textContent !== text) node.textContent = text;
       }
 
       async function getJson(url) {
         const response = await fetch(url, { credentials: "same-origin" });
         if (response.status === 401) {
-          // Signed out elsewhere, or the session ended: go back to sign-in.
-          window.location = "/login?next=" + encodeURIComponent(window.location.pathname);
+          // Signed out elsewhere, or the session ended: sign in, then come back here.
+          window.location = "/login?next=" + encodeURIComponent(window.location.pathname + window.location.search);
           throw new Error("signed out");
         }
+        if (!response.ok) throw new Error("unexpected answer");
         return response.json();
       }
-      const fmtPct = (v) => `${v.toFixed(1)}%`;
-      const fmtBytes = (v) => {
+
+      // --- What's shown, kept in the address so Back and a shared link bring it back ---
+
+      function query(extra = {}) {
+        const params = new URLSearchParams();
+        if (SETTINGS.tabs && view.who !== "mine") params.set("who", view.who);
+        if (view.show !== "all") params.set("show", view.show);
+        if (view.q) params.set("q", view.q);
+        for (const [key, value] of Object.entries(extra)) params.set(key, value);
+        return params.toString();
+      }
+
+      function readAddress() {
+        const params = new URLSearchParams(window.location.search);
+        if (SETTINGS.tabs && params.get("who") === "everyone") view.who = "everyone";
+        if (FILTERS.some(([name]) => name === params.get("show"))) view.show = params.get("show");
+        view.q = (params.get("q") || "").slice(0, 200);
+        $("search").value = view.q;
+      }
+
+      function change(changes) {
+        Object.assign(view, { limit: PAGE }, changes);
+        const qs = query();
+        history.replaceState(null, "", qs ? `/?${qs}` : "/");
+        renderControls();
+        return loadJobs(true);
+      }
+
+      // --- Tabs, filters and search ----------------------------------------------
+
+      function renderControls(counts) {
+        if (SETTINGS.tabs) {
+          for (const who of ["mine", "everyone"]) {
+            const selected = view.who === who;
+            $(`tab-${who}`).setAttribute("aria-selected", String(selected));
+            $(`tab-${who}`).tabIndex = selected ? 0 : -1;
+          }
+          $("list").setAttribute("aria-labelledby", `tab-${view.who}`);
+        }
+        for (const [name, label] of FILTERS) {
+          const button = $(`show-${name}`);
+          button.setAttribute("aria-pressed", String(view.show === name));
+          if (counts) setText(button, `${label} ${counts[name]}`);
+        }
+      }
+
+      function setUpControls() {
+        for (const [name, label] of FILTERS) {
+          const button = el("button", { type: "button", class: "filter", id: `show-${name}` }, label);
+          button.addEventListener("click", () => change({ show: name }));
+          $("filters").append(button);
+        }
+        if (SETTINGS.tabs) {
+          for (const [who, other] of [["mine", "everyone"], ["everyone", "mine"]]) {
+            $(`tab-${who}`).addEventListener("click", () => change({ who }));
+            $(`tab-${who}`).addEventListener("keydown", (event) => {
+              if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+              event.preventDefault();
+              $(`tab-${other}`).focus();
+              change({ who: other });
+            });
+          }
+        }
+        $("search").addEventListener("input", () => {
+          clearTimeout(state.searchTimer);
+          state.searchTimer = setTimeout(() => change({ q: $("search").value.trim() }), SEARCH_DELAY_MS);
+        });
+        $("show-more").addEventListener("click", () => { view.limit = Math.min(view.limit + PAGE, MAX); loadJobs(); });
+      }
+
+      // --- The list --------------------------------------------------------------
+
+      async function loadJobs(announce = false) {
+        clearTimeout(state.timer);
+        const seq = ++state.seq;
+        try {
+          const params = { limit: view.limit };
+          if (view.who === "mine") params.who = "mine";
+          const data = await getJson(`/api/jobs?${query(params)}`);
+          if (seq !== state.seq) return; // a newer choice has been made
+          renderProblem(data);
+          renderControls(data.counts);
+          renderJobs(data);
+          if (announce) $("announce").textContent = data.total === 1 ? "1 job" : `${data.total} jobs`;
+        } catch (e) {
+          if (e.message === "signed out" || seq !== state.seq) return;
+          showProblem("ravel can't be reached, so this list may be out of date. It keeps trying.");
+        }
+        state.timer = setTimeout(loadJobs, POLL_MS);
+      }
+
+      function showProblem(...parts) {
+        const text = parts.map((part) => part.textContent || part).join("");
+        if (!$("problem").hidden && $("problem").textContent === text) return;
+        $("problem").replaceChildren(...parts);
+        $("problem").hidden = false;
+      }
+
+      function renderProblem(data) {
+        if (data.scheduler !== "running" && data.counts.waiting) {
+          showProblem("ravel's scheduler isn't running, so waiting jobs won't start. Run ", el("code", {}, "ravel daemon start"), " on this machine, or start a new job, which starts it too.");
+        } else {
+          $("problem").hidden = true;
+        }
+      }
+
+      const OWNERS = { cli: "this computer's user", "earlier jobs": "not recorded" };
+
+      function makeRow() {
+        const row = {
+          link: el("a"), command: el("code", { class: "command" }), label: el("span", { class: "label" }),
+          note: el("span", { class: "note" }), owner: el("td", { "data-name": "Started by" }), added: el("td", { "data-name": "Added" }),
+        };
+        row.node = el("tr", {}, el("td", { class: "job" }, row.link, row.command), el("td", {}, row.label, row.note), row.owner, row.added);
+        return row;
+      }
+
+      function fillRow(row, job) {
+        const href = `/jobs/${encodeURIComponent(job.id)}`;
+        if (row.link.getAttribute("href") !== href) row.link.setAttribute("href", href);
+        setText(row.link, job.name);
+        setText(row.command, job.recipe ? `${job.id} · ${job.command}` : job.id);
+        setText(row.label, job.label);
+        row.label.dataset.tone = job.tone;
+        setText(row.note, job.note);
+        setText(row.owner, OWNERS[job.owner] || job.owner || "not recorded");
+        setText(row.added, job.added);
+      }
+
+      function renderJobs({ jobs, total }) {
+        const rows = new Map();
+        for (const job of jobs) {
+          const row = state.rows.get(job.id) || makeRow();
+          fillRow(row, job);
+          rows.set(job.id, row);
+        }
+        // Rows are moved only when the order changes, so focus and selected text survive updates.
+        const order = [...rows.keys()].join();
+        if (order !== [...state.rows.keys()].join()) {
+          const focused = document.activeElement;
+          $("rows").replaceChildren(...[...rows.values()].map((row) => row.node));
+          if (focused && focused !== document.activeElement && focused.isConnected) focused.focus({ preventScroll: true });
+        }
+        state.rows = rows;
+        $("table").hidden = jobs.length === 0;
+        $("empty").hidden = jobs.length > 0;
+        if (!jobs.length) renderEmpty();
+        $("more").hidden = total <= jobs.length;
+        $("show-more").hidden = jobs.length >= MAX;
+        setText($("showing"), `Showing ${jobs.length} of ${total}.${jobs.length >= MAX ? " Search to find older ones." : ""}`);
+      }
+
+      function renderEmpty() {
+        const filter = view.show === "all" ? "" : `${view.show} `;
+        const mine = SETTINGS.tabs && view.who === "mine";
+        let text, action;
+        if (view.q) {
+          text = `No ${filter}jobs${mine ? " of yours" : ""} match “${view.q}”.`;
+          action = ["Clear search", () => { $("search").value = ""; change({ q: "" }); $("search").focus(); }];
+        } else if (filter) {
+          text = mine ? `You have no ${filter}jobs.` : `There are no ${filter}jobs.`;
+          action = ["Show all", () => { change({ show: "all" }); $("show-all").focus(); }];
+        } else {
+          text = mine ? "You haven't started any jobs yet. New job starts one." : "There are no jobs yet. New job starts one.";
+          if (mine) action = ["See everyone's jobs", () => { change({ who: "everyone" }); $("tab-everyone").focus(); }];
+        }
+        if ($("empty-text").textContent === text) return;
+        $("empty-text").textContent = text;
+        $("empty-action").replaceChildren();
+        if (!action) return;
+        const button = el("button", { type: "button", class: "button" }, action[0]);
+        button.addEventListener("click", action[1]);
+        $("empty-action").append(button);
+      }
+
+      // --- This machine ------------------------------------------------------------
+
+      function fmtBytes(value) {
         const units = ["B", "KB", "MB", "GB", "TB"];
         let i = 0;
-        let val = v;
-        while (val > 1024 && i < units.length - 1) {
-          val /= 1024;
-          i += 1;
-        }
-        return `${val.toFixed(1)} ${units[i]}`;
-      };
-
-      const filterState = {
-        status: "running,queued",
-      };
-
-      function renderFilters() {
-        const el = document.getElementById("filters");
-        const buttons = [
-          ["All", ""],
-          ["Running", "running"],
-          ["Queued", "queued"],
-          ["Failed", "failed"],
-          ["Done", "done"],
-          ["Blocked", "blocked"],
-        ];
-        el.innerHTML = buttons.map(([label, value]) => {
-          const active = filterState.status === value;
-          return `<button class="filter-btn ${active ? "active" : ""}" data-status="${value}">${label}</button>`;
-        }).join("");
-
-        el.querySelectorAll("button").forEach((btn) => {
-          btn.addEventListener("click", () => {
-            filterState.status = btn.getAttribute("data-status") || "";
-            renderFilters();
-            refreshJobs();
-          });
-        });
+        while (value >= 1024 && i < units.length - 1) { value /= 1024; i += 1; }
+        return `${value.toFixed(1)} ${units[i]}`;
       }
 
-      function renderCounts(data) {
-        const el = document.getElementById("counts");
-        const counts = data.counts || {};
-        const items = [
-          ["running", counts.running || 0],
-          ["queued", counts.queued || 0],
-          ["blocked", counts.blocked || 0],
-          ["failed", counts.failed || 0],
-          ["done", counts.done || 0],
-        ];
-        el.innerHTML = items.map(([k, v]) => (
-          `<div class="pill"><strong>${v}</strong> ${k}</div>`
-        )).join("");
-        const meta = document.getElementById("meta");
-        meta.textContent = `daemon: ${data.daemon} • db: ${data.db}`;
+      function meter(name, percent, detail) {
+        const fill = el("span");
+        fill.style.width = `${Math.min(100, Math.max(0, percent || 0))}%`;
+        const node = el("div", {}, `${name}: ${Math.round(percent || 0)}%`, el("div", { class: "bar", "aria-hidden": "true" }, fill));
+        if (detail) node.append(el("div", { class: "muted" }, detail));
+        return node;
       }
 
-      function renderResources(data) {
-        const el = document.getElementById("resources");
-        const gpus = data.gpus || [];
-        let html = "";
-        html += `<div>CPU: ${fmtPct(data.cpu_percent || 0)}</div>`;
-        html += `<div class="bar"><span style="width:${data.cpu_percent || 0}%"></span></div>`;
-        html += `<div style="margin-top:8px">Memory: ${fmtPct(data.memory_percent || 0)} (${fmtBytes(data.memory_used || 0)} / ${fmtBytes(data.memory_total || 0)})</div>`;
-        html += `<div class="bar"><span style="width:${data.memory_percent || 0}%"></span></div>`;
-        if (gpus.length === 0) {
-          html += `<div class="empty" style="margin-top:10px">No NVIDIA GPU data</div>`;
-        } else {
-          html += `<div style="margin-top:10px;font-weight:600">GPUs</div>`;
-          gpus.forEach((gpu) => {
-            html += `<div style="margin-top:6px">GPU ${gpu.index}: ${fmtPct(gpu.util_gpu)}</div>`;
-            html += `<div class="bar"><span style="width:${gpu.util_gpu}%"></span></div>`;
-            html += `<div class="meta">VRAM ${fmtPct(gpu.util_mem)} (${gpu.memory_used} / ${gpu.memory_total} MB)</div>`;
-          });
-        }
-        el.innerHTML = html;
-      }
-
-      function renderJobs(data) {
-        const el = document.getElementById("jobs");
-        const jobs = data.jobs || [];
-        if (jobs.length === 0) {
-          el.innerHTML = `<div class="empty">No running or queued jobs.</div>`;
-          return;
-        }
-        let html = `<table><thead><tr><th>Status</th><th>ID</th><th>Started by</th><th>GPUs</th><th>Priority</th><th>Created</th><th>Command</th></tr></thead><tbody>`;
-        jobs.forEach((job) => {
-          const cls = `status-${job.status}`;
-          html += `<tr><td class="${cls}">${esc(job.status)}</td><td><a href="/jobs/${encodeURIComponent(job.id)}">${esc(job.id)}</a></td><td>${esc(job.owner ?? "-")}</td><td>${esc(job.gpus ?? "-")}</td><td>${esc(job.priority ?? 0)}</td><td>${esc(job.created_at ?? "-")}</td><td>${esc(job.command)}</td></tr>`;
-        });
-        html += `</tbody></table>`;
-        el.innerHTML = html;
-      }
-
-      async function refreshJobs() {
-        const status = filterState.status;
-        const qs = status ? `status=${encodeURIComponent(status)}&limit=50` : "limit=50";
-        const jobs = await getJson(`/api/jobs?${qs}`);
-        renderJobs(jobs);
-      }
-
-      async function refresh() {
-        const summary = await getJson("/api/summary");
-        const resources = await getJson("/api/resources");
-        renderCounts(summary);
-        renderResources(resources);
-        renderFilters();
-        await refreshJobs();
-        renderRecipeProblems(await getJson("/api/recipes"));
+      async function loadMachine() {
+        try {
+          const data = await getJson("/api/resources");
+          const gpus = data.gpus || [];
+          $("meters").replaceChildren(
+            meter("Processor", data.cpu_percent),
+            meter("Memory", data.memory_percent, `${fmtBytes(data.memory_used || 0)} of ${fmtBytes(data.memory_total || 0)}`),
+            ...gpus.map((gpu) => meter(`GPU ${gpu.index}`, gpu.util_gpu, `Memory: ${fmtBytes(gpu.memory_used * 1048576)} of ${fmtBytes(gpu.memory_total * 1048576)}`)),
+            ...(gpus.length ? [] : [el("div", { class: "muted" }, "No NVIDIA GPUs found.")]),
+          );
+        } catch (e) { /* the job list says when ravel can't be reached */ }
+        setTimeout(loadMachine, MACHINE_POLL_MS);
       }
 
       // Only admins are sent recipe problems; they're the ones who can fix them.
-      function renderRecipeProblems(data) {
-        const el = document.getElementById("recipe-problems");
-        const problems = data.problems || [];
-        el.hidden = problems.length === 0;
-        if (problems.length === 0) return;
-        const files = problems.length === 1 ? "1 recipe file has" : `${problems.length} recipe files have`;
-        el.innerHTML = `<strong>${files} a problem and ${problems.length === 1 ? "is" : "are"} hidden from the recipe list.</strong>
-          Fix the file in <code>${esc(data.directory)}</code> and save; this updates by itself.
-          <ul>${problems.map((p) => `<li><code>${esc(p.file)}</code>: ${esc(p.message)}</li>`).join("")}</ul>`;
+      async function loadRecipeProblems() {
+        try {
+          const { problems = [], directory } = await getJson("/api/recipes");
+          $("recipe-problems").hidden = problems.length === 0;
+          const one = problems.length === 1;
+          if (problems.length) $("recipe-problems").replaceChildren(
+            el("strong", {}, `${one ? "1 recipe file has" : `${problems.length} recipe files have`} a problem and ${one ? "is" : "are"} hidden from the recipe list.`),
+            " Fix the file in ", el("code", {}, directory), " and save; this updates by itself.",
+            el("ul", {}, ...problems.map((p) => el("li", {}, el("code", {}, p.file), `: ${p.message}`))),
+          );
+        } catch (e) { /* tried again below */ }
+        setTimeout(loadRecipeProblems, RECIPES_POLL_MS);
       }
 
-      refresh();
-      setInterval(refresh, 2000);
+      setUpControls();
+      readAddress();
+      renderControls();
+      loadJobs();
+      loadMachine();
+      loadRecipeProblems();
     </script>
   </body>
 </html>

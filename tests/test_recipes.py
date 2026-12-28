@@ -409,4 +409,4 @@ def test_web_picks_up_new_recipes_without_restart(folder):
 def test_dashboard_has_recipe_problem_notice():
     page = _client().get("/").text
     assert 'id="recipe-problems"' in page
-    assert "esc(p.message)" in page
+    assert "innerHTML" not in page  # messages quote the file, so they go in as text
