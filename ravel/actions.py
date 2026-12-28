@@ -45,6 +45,21 @@ def _job(job_id: str) -> Dict:
     return job
 
 
+# How a refusal says what state a job is in: never ravel's own status words.
+_IN_WORDS = {
+    "queued": "it's still waiting to start",
+    "blocked": "it can't start, because a job it depends on didn't finish",
+    "done": "it has already finished",
+    "failed": "it has already ended, with an error",
+    "stopped": "it has already been stopped",
+    "canceled": "it was canceled before it started",
+}
+
+
+def _in_words(job: Optional[Dict]) -> str:
+    return _IN_WORDS.get(job["status"], "it has already ended") if job else "it's gone"
+
+
 def _not_removed(job: Dict) -> None:
     if job.get("removed_at"):
         raise ActionRefused(f"Job {job['id']} was removed. An admin can restore it first.")
@@ -100,13 +115,11 @@ def stop(job_id: str, actor: str, wait: bool = True) -> Outcome:
     _not_removed(job)
     if job["status"] != "running":
         hint = " Cancel it instead." if job["status"] in ("queued", "blocked") else ""
-        raise ActionRefused(f"Job {job_id} isn't running, it's {job['status']}.{hint}")
+        raise ActionRefused(f"Job {job_id} isn't running: {_in_words(job)}.{hint}")
     pid = job.get("pid")
 
     if not store.set_job_finished(job_id, "stopped", None, "", "stopped by user"):
-        latest = store.get_job(job_id)
-        status = latest["status"] if latest else "removed"
-        raise ActionRefused(f"Job {job_id} already finished ({status}).")
+        raise ActionRefused(f"There's nothing to stop in job {job_id}: {_in_words(store.get_job(job_id))}.")
     history.record(job_id, history.STOPPED, actor)
 
     if not pid:
@@ -174,7 +187,7 @@ def cancel(job_id: str, actor: str) -> Outcome:
             raise ActionRefused(f"Job {job_id} has already started. Stop it instead.")
         if job["status"] == "canceled":
             raise ActionRefused(f"Job {job_id} is already canceled.")
-        raise ActionRefused(f"Job {job_id} already finished ({job['status']}), so there's nothing to cancel.")
+        raise ActionRefused(f"There's nothing to cancel in job {job_id}: {_in_words(job)}.")
     history.record(job_id, history.CANCELED, actor)
     seconds = store.UNDO_CANCEL_SECONDS
     return Outcome(

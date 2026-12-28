@@ -1,0 +1,33 @@
+{% from "docs/_parts.html" import shot, note %}
+<p class="lead">Every job has a page that says what it's doing and why. Open it from its name in the job list.</p>
+
+<h2 id="find">Find a job</h2>
+<p><strong>Jobs</strong> opens on <strong>My jobs</strong>; <strong>Everyone</strong> shows the whole team's. Running jobs come first, then waiting ones in the order they'll start, then the rest, newest first.</p>
+{{ shot("jobs.png", "The job list with tabs for My jobs and Everyone, filters and a search box.") }}
+<p>Filter by status, or search by recipe name, command or job ID. The page's address keeps your choices, so you can bookmark a view or send it to someone.</p>
+
+<h2 id="log">Read the log</h2>
+<p>The log follows new output by itself. Scroll up and it stays where you are; <strong>Jump to latest</strong> catches up. A long log shows only its last part, and <strong>Download log</strong> gets all of it.</p>
+
+<h2 id="stop">Stop or cancel</h2>
+<ul>
+  <li><strong>Cancel</strong> takes a waiting job out of line straight away. Changed your mind? Press <strong>Undo</strong> within {{ undo_seconds }} seconds.</li>
+  <li><strong>Stop</strong> ends a running job. It asks first, because it can't be undone and anything the job hasn't saved is lost.</li>
+</ul>
+{{ shot("stop-dialog.png", "The question shown before stopping a running job, saying how long it has been running.") }}
+
+<h2 id="run-again">Run it again</h2>
+<p><strong>Run again</strong> opens the form with the job's settings filled in. Change what you like, then press <strong>Run</strong>. The first job stays as it was, and each job's history links to the other.</p>
+{{ shot("run-again.png", "The form after pressing Run again, filled in with the earlier job's values.") }}
+
+<h2 id="failed">When a job fails</h2>
+<p>Its page shows why, what to do next and the last lines it printed. The cause is usually in those lines.</p>
+{{ shot("job-failed.png", "A failed job's page, with the reason, a next step and the last lines of its log.") }}
+
+<h2 id="remove">Tidy up</h2>
+<p><strong>Remove</strong> hides a job that has ended from every list. You can undo it for {{ undo_seconds }} seconds. After that, only an admin can restore it, for {{ restore_days }} days.</p>
+
+<h2 id="others">Other people's jobs</h2>
+<p>You can open anyone's job and read its log, but only its owner or an admin can change it. The buttons you can't use are greyed out, and the page says who can.</p>
+{{ shot("not-yours.png", "Someone else's job: the Stop button is greyed out, with the reason below it.") }}
+{% call note("Anyone signed in can see every job.") %}That includes its command, its form values and its log. Don't put passwords or keys in a form or print them.{% endcall %}

@@ -1,0 +1,64 @@
+<p class="lead">Everything here runs in a terminal on the machine ravel runs on. Add <code>--help</code> to any command for all its options.</p>
+
+<h2 id="jobs">Jobs</h2>
+<div class="table"><table>
+  <thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead>
+  <tbody>
+    <tr><td><code>ravel run "python3 train.py"</code></td><td>Start a job and wait for it. Add <code>--no-wait</code> to return straight away.</td></tr>
+    <tr><td><code>ravel queue</code></td><td>Waiting and running jobs, in order.</td></tr>
+    <tr><td><code>ravel logs</code></td><td>Recent jobs. <code>--failed</code> shows only those that failed.</td></tr>
+    <tr><td><code>ravel tail --follow JOB</code></td><td>Follow a job's log.</td></tr>
+    <tr><td><code>ravel stop JOB</code></td><td>Stop a running job.</td></tr>
+    <tr><td><code>ravel retry JOB</code></td><td>Run a failed, stopped or canceled job again.</td></tr>
+    <tr><td><code>ravel history JOB</code></td><td>Who did what to it, and when.</td></tr>
+    <tr><td><code>ravel dash</code></td><td>A live view in the terminal.</td></tr>
+    <tr><td><code>ravel submit Ravelfile</code></td><td>Start many jobs from a file. <code>ravel validate</code> checks the file first.</td></tr>
+    <tr><td><code>ravel clear</code></td><td>Delete everyone's waiting jobs. <code>--all</code> deletes every job. This can't be undone.</td></tr>
+  </tbody>
+</table></div>
+<p>A job from the command line has no time limit unless you give it one.</p>
+
+<h3>Options for <code>ravel run</code></h3>
+<div class="table"><table>
+  <thead><tr><th scope="col">Option</th><th scope="col">What it does</th></tr></thead>
+  <tbody>
+    <tr><td><code>--gpus 2</code></td><td>How many GPUs it needs.</td></tr>
+    <tr><td><code>--timeout 2h</code></td><td>Stop it after this long.</td></tr>
+    <tr><td><code>--retries 3</code></td><td>Try again if it fails, up to this many times.</td></tr>
+    <tr><td><code>--priority 10</code></td><td>Higher goes first.</td></tr>
+    <tr><td><code>--after JOB</code></td><td>Start only once that job has finished.</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="web">Web pages and people</h2>
+<div class="table"><table>
+  <thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead>
+  <tbody>
+    <tr><td><code>ravel web</code></td><td>Start the web pages. <code>--host</code>, <code>--port</code> and <code>--threads</code> change how.</td></tr>
+    <tr><td><code>ravel user create-admin NAME</code></td><td>Create an admin, asking for a password.</td></tr>
+    <tr><td><code>ravel user invite NAME</code></td><td>Create an account and print its link.</td></tr>
+    <tr><td><code>ravel user list</code></td><td>Everyone, with their role and status.</td></tr>
+    <tr><td><code>ravel user reset-password NAME</code></td><td>Turn off a password and print a new link.</td></tr>
+    <tr><td><code>ravel user gpu-limit NAME 2</code></td><td>Set a GPU limit; <code>none</code> takes it away.</td></tr>
+    <tr><td><code>ravel recipes init</code></td><td>Add the example recipes.</td></tr>
+    <tr><td><code>ravel recipes check</code></td><td>Say what's wrong with any recipe.</td></tr>
+    <tr><td><code>ravel recipes try NAME</code></td><td>Show the command a recipe would run.</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="scheduler">Scheduler</h2>
+<p><code>ravel daemon start</code>, <code>ravel daemon status</code> and <code>ravel daemon stop</code>. Running jobs carry on when it stops, and it picks them up again when it starts.</p>
+
+<h2 id="settings">Settings</h2>
+<p>These are environment variables. Set them before you start the scheduler or <code>ravel web</code>.</p>
+<div class="table"><table>
+  <thead><tr><th scope="col">Variable</th><th scope="col">What it sets</th><th scope="col">Normally</th></tr></thead>
+  <tbody>
+    <tr><td><code>RAVEL_MAX_WORKERS</code></td><td>How many jobs run at once</td><td>1</td></tr>
+    <tr><td><code>RAVEL_WEB_URL</code></td><td>The address used in invite links</td><td>Where <code>ravel web</code> last ran</td></tr>
+    <tr><td><code>RAVEL_STATE_DIR</code></td><td>ravel's folder. Use the same one for every command.</td><td><code>~/.ravel</code></td></tr>
+    <tr><td><code>RAVEL_GPU_MAX_UTIL</code></td><td>A GPU is free below this much use, in percent</td><td>20</td></tr>
+    <tr><td><code>RAVEL_GPU_MAX_MEMORY</code></td><td>A GPU is free below this much memory in use, in percent</td><td>20</td></tr>
+    <tr><td><code>RAVEL_NO_GPU</code></td><td><code>1</code> runs jobs without checking GPUs</td><td>Off</td></tr>
+  </tbody>
+</table></div>

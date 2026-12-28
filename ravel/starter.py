@@ -73,6 +73,11 @@ def recipe_text(name: str) -> str:
     return "".join(lines)
 
 
+def original(name: str) -> str:
+    """A starter recipe as it ships, with nothing about this machine in it."""
+    return _read(os.path.join("recipes", name))
+
+
 def _yaml_text(text: str) -> str:
     """Text as YAML: as it is if that reads back the same, or in single quotes."""
     try:

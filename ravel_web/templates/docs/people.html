@@ -1,0 +1,45 @@
+{% from "docs/_parts.html" import shot, note %}
+<p class="lead">You invite people from a terminal on the machine, and set GPU limits there or on the <strong>People</strong> page.</p>
+
+<h2 id="roles">What each role can do</h2>
+<div class="table"><table>
+  <thead><tr><th scope="col"></th><th scope="col">Member</th><th scope="col">Power user</th><th scope="col">Admin</th></tr></thead>
+  <tbody>
+    <tr><th scope="row">See every job and log</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+    <tr><th scope="row">Start a recipe</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+    <tr><th scope="row">Type a command</th><td>No</td><td>Yes</td><td>Yes</td></tr>
+    <tr><th scope="row">Priority</th><td>Up to {{ max_priority }}</td><td>Any</td><td>Any</td></tr>
+    <tr><th scope="row">Stop, cancel, rerun, remove</th><td>Own jobs</td><td>Own jobs</td><td>Any job</td></tr>
+    <tr><th scope="row">Restore a removed job</th><td>Own, for {{ undo_seconds }} seconds</td><td>Own, for {{ undo_seconds }} seconds</td><td>Any, for {{ restore_days }} days</td></tr>
+    <tr><th scope="row">Set GPU limits</th><td>No</td><td>No</td><td>Yes</td></tr>
+  </tbody>
+</table></div>
+<p>These rules cover the web pages. Someone with a terminal as the user who runs ravel can do anything from the command line.</p>
+
+<h2 id="accounts">Invite people and help them back in</h2>
+<pre><code>ravel user invite maya --role power-user
+ravel user list
+ravel user reset-password maya</code></pre>
+<ul>
+  <li><code>invite</code> prints a link that works once, for {{ link_days }} days.</li>
+  <li><code>list</code> shows everyone, their role and whether they've chosen a password.</li>
+  <li><code>reset-password</code> turns off the old password, signs them out everywhere and prints a new link.</li>
+</ul>
+<p>After {{ max_failures }} wrong passwords in a row, sign-in for that username pauses for a minute.</p>
+{% call note("Someone left the team?") %}ravel can't delete an account yet. Run <code>ravel user reset-password</code> for them and don't send the link: they're signed out and can't get back in.{% endcall %}
+
+<h2 id="gpu-limits">Limit someone's GPUs</h2>
+<p>A limit is the most GPUs one person's running jobs can use at the same time. Nobody has one until you set it, admins included.</p>
+{{ shot("people.png", "The People page: each person with the GPUs they are using now and a box for their limit.") }}
+<p>Or from a terminal:</p>
+<pre><code>ravel user gpu-limit maya 2
+ravel user gpu-limit maya none</code></pre>
+<ul>
+  <li>A job that would go over the limit waits, and its page says why. Other people's jobs go past it.</li>
+  <li>Lowering a limit doesn't stop jobs that are already running.</li>
+  <li><code>0</code> allows only jobs that need no GPU.</li>
+</ul>
+<p>You may not need limits at all, because people already <a href="/docs/waiting#order">take turns</a>. Set one if somebody's long jobs hold too many GPUs at once.</p>
+
+<h2 id="restore">Restore a removed job</h2>
+<p>On <strong>Jobs</strong>, open <strong>Everyone</strong> and then the <strong>Removed</strong> filter, which only admins see. Each job there has a <strong>Restore</strong> button for {{ restore_days }} days.</p>

@@ -17,9 +17,6 @@
         color: var(--text);
         min-height: 100vh;
       }
-      header { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; padding: 16px 24px; border-bottom: 1px solid var(--line); }
-      .brand { font-weight: 700; letter-spacing: 1px; color: var(--muted); }
-      nav { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
       a { color: var(--accent); }
       main { max-width: 960px; margin: 0 auto; padding: 24px; }
       h1 { font-size: 26px; margin: 0 0 4px; }
@@ -44,7 +41,7 @@
       .field-error:empty { display: none; }
       .button { font: inherit; color: var(--text); background: none; border: 1px solid var(--edge); border-radius: 8px; padding: 8px 16px; min-height: 44px; cursor: pointer; }
       @media (max-width: 700px) {
-        header, main { padding: 14px; }
+        main { padding: 14px; }
         .panel { padding: 16px; }
         thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
         table, tbody, tr, td { display: block; width: auto; }
@@ -55,15 +52,7 @@
     </style>
   </head>
   <body>
-    <header>
-      <span class="brand">RAVEL</span>
-      <nav aria-label="Main">
-        <a href="/">Dashboard</a>
-        <a href="/new">New job</a>
-        <a href="/people" aria-current="page">People</a>
-        {% if actor %}<span class="muted">Signed in as <strong>{{ actor.username }}</strong></span>{% endif %}
-      </nav>
-    </header>
+    {% with here = "people" %}{% include "_header.html" %}{% endwith %}
 
     <main>
       <h1>People</h1>

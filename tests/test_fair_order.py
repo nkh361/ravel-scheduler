@@ -151,6 +151,35 @@ def test_a_passed_job_says_why():
     assert reason(sams) == "1 job is ahead of it."
 
 
+@pytest.mark.parametrize("most, running, says", [
+    ("1", 1, " ravel runs one job at a time here, so it waits for the running job to end."),
+    ("2", 2, " ravel runs up to 2 jobs at a time here, so it waits for one of them to end."),
+    ("2", 1, " It needs 1 free GPU."),
+    (None, 1, " It needs 1 free GPU."),  # a scheduler from before this was recorded
+])
+def test_next_in_line_says_when_ravel_is_running_all_it_may(most, running, says):
+    if most:
+        store.set_meta(store.MAX_WORKERS_META, most)
+    for _ in range(running):
+        store.try_claim_job(_job("maya"), [])
+    waiting = store.add_job(["echo"], gpus=1, owner="sam")
+    assert explain.explain(store.get_job(waiting), daemon_running=True)["reason"] == f"It's next in line.{says}"
+
+
+def test_the_scheduler_records_how_many_jobs_it_runs(monkeypatch):
+    class Stop(Exception):
+        pass
+
+    def stop(**_):
+        raise Stop
+
+    monkeypatch.setenv("RAVEL_MAX_WORKERS", "3")
+    monkeypatch.setattr(daemon, "run_once", stop)
+    with pytest.raises(Stop):
+        daemon.run_daemon_forever()
+    assert store.get_meta(store.MAX_WORKERS_META) == "3"
+
+
 def test_lists_are_in_starting_order():
     first, second, sams = _job("maya"), _job("maya"), _job("sam")
     waiting = _job("lee", depends_on=[first])

@@ -1,0 +1,30 @@
+{% from "docs/_parts.html" import shot, note %}
+<p class="lead">This takes about five minutes. You need the invite link your admin sent you, and nothing installed.</p>
+
+<h2 id="sign-in">1. Choose a password</h2>
+<p>Open your invite link and choose a password of at least {{ min_password }} characters. The link works once, and stops working after {{ link_days }} days. If it has expired, ask your admin for a new one.</p>
+{{ shot("invite.png", "The invite page, with boxes for a password and the same password again.") }}
+<p>Then sign in with your username and new password. You stay signed in for {{ session_days }} days.</p>
+{% call note("No invite link?") %}If ravel runs on your own computer and nobody else uses it, there's no sign-in. Go straight to step 2.{% endcall %}
+
+<h2 id="pick">2. Pick a recipe</h2>
+<p>Press <strong>New job</strong> at the top. Each recipe says what it does. Pick one, and its form opens underneath.</p>
+{{ shot("new-job.png", "The new job page with the Feature pipeline recipe picked and its fields filled in with defaults.", "Feature pipeline is one of the examples that come with ravel. Your team's recipes may be different.") }}
+<p>No recipes yet? Your admin needs to <a href="/docs/recipes">add some</a>.</p>
+
+<h2 id="fill-in">3. Fill in the form</h2>
+<p>Most fields already have a sensible value. The ones marked <strong>(needed)</strong> don't, so fill those in. ravel checks as you type and tells you how to fix a mistake.</p>
+{{ shot("new-job-error.png", "A number field with a value that is too big, and a message under it saying what to enter instead.") }}
+<p><strong>More options</strong> has the number of GPUs, the time limit, retries and priority. You can leave it closed. Unless the recipe says otherwise, a job gets 1 GPU, stops after {{ default_hours }} hours and isn't tried again if it fails.</p>
+
+<h2 id="run">4. Press Run</h2>
+<p>Read the sentence above <strong>Run</strong>: it says exactly what will happen. Nothing starts until you press the button.</p>
+{{ shot("job-started.png", "The message shown after pressing Run, with a button to watch the job.") }}
+
+<h2 id="watch">5. Watch it</h2>
+<p><strong>Watch this job</strong> opens the job's own page. If other jobs are ahead of yours, it says so. Once it starts, its log appears as it's written.</p>
+{{ shot("job-running.png", "A running job's page, with its status at the top and its live log below.") }}
+<p>You don't have to keep the page open. Come back any time through <strong>Jobs</strong>, or press <strong>Copy link</strong> and send the page to a teammate.</p>
+
+<h2 id="finished">When it's done</h2>
+<p>The page says <strong>Finished</strong>, or <strong>Failed</strong> with the last lines it printed and what to do next. <a href="/docs/manage-jobs">Follow and manage jobs</a> covers the rest.</p>

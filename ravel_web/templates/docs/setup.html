@@ -1,0 +1,63 @@
+{% from "docs/_parts.html" import shot, note %}
+<p class="lead">For whoever looks after the machine. You need a terminal on it and Python 3.9 or newer.</p>
+
+<h2 id="install">1. Install ravel</h2>
+<p>From a copy of the ravel repository, on Linux or macOS:</p>
+<pre><code>python3 -m venv .venv
+source .venv/bin/activate
+pip install .</code></pre>
+<p>On Windows, in PowerShell:</p>
+<pre><code>python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install .</code></pre>
+<p>GPUs are found through <code>nvidia-smi</code>. On a machine without it, ravel runs jobs without checking GPUs.</p>
+
+<h2 id="try">2. Try it on your own</h2>
+<pre><code>ravel recipes init
+ravel web</code></pre>
+<p>The first command adds two example recipes. The second prints an address to open, normally <code>http://127.0.0.1:8000</code>. Only this computer can reach it, so there's no sign-in. Press <strong>New job</strong> and run one of the examples.</p>
+<p>If you're the only person using ravel, you're done. Press Ctrl+C before you go on.</p>
+
+<h2 id="how-many">3. Choose how many jobs run at once</h2>
+<p>ravel runs <strong>one job at a time</strong> unless you say otherwise. For a machine with four GPUs, allow four:</p>
+<pre><code>ravel daemon stop
+export RAVEL_MAX_WORKERS=4
+ravel daemon start</code></pre>
+<p>On Windows, use <code>$env:RAVEL_MAX_WORKERS = "4"</code> for the second line.</p>
+<p>The scheduler reads this only when it starts, and keeps running after you close the terminal. <code>ravel web</code> starts the scheduler if it isn't running, so put the setting in your shell profile to have it every time. Stopping the scheduler doesn't stop running jobs; it picks them up again when it starts.</p>
+
+<h2 id="open">4. Open it to your network</h2>
+<pre><code>ravel web --host 0.0.0.0</code></pre>
+<p>The first time, it asks you to create the admin account. From then on, everyone has to sign in. On a server with no interactive terminal, create the account first:</p>
+<pre><code>ravel user create-admin your-name</code></pre>
+<p>Keep <code>ravel web</code> running, for example in <code>tmux</code> or <code>screen</code>. If a teammate can't reach the page, check that the machine's firewall allows port 8000. To use another port, add <code>--port 9000</code>.</p>
+{% call note("ravel doesn't encrypt its pages.") %}Passwords cross the network as plain HTTP. Use it only on a network you trust, over a VPN, or <a href="#https">behind HTTPS</a>. Never open it straight to the internet.{% endcall %}
+
+<h2 id="invite">5. Invite people</h2>
+<pre><code>ravel user invite maya</code></pre>
+<p>This prints a link. Send it privately, because whoever opens it first chooses the password. It works once and expires after {{ link_days }} days. Then send them <a href="/docs/first-job">Start your first job</a>.</p>
+<p>New people are members. Add <code>--role power-user</code> or <code>--role admin</code> for <a href="/docs/people">more rights</a>. If the link shows an address teammates can't open, give the right one:</p>
+<pre><code>ravel user invite maya --url http://gpu-box:8000</code></pre>
+<p>Use people's login names on the machine if they have one. Jobs they start from the command line then belong to the same account.</p>
+
+<h2 id="recipes">6. Add your team's recipes</h2>
+<p>Members can only start recipes, so they need at least one. <a href="/docs/recipes">Write a recipe</a> shows how to turn a command into a form.</p>
+
+<h2 id="https">Behind HTTPS</h2>
+<p>If you have a web server with a certificate, let it pass requests to ravel. Create the admin account <strong>before</strong> you do this. Until an account exists, ravel on <code>127.0.0.1</code> lets in anyone who reaches it.</p>
+<pre><code>ravel user create-admin your-name
+ravel web</code></pre>
+<p>For nginx, inside the site's <code>server</code> block:</p>
+<pre><code>location / {
+    proxy_pass http://127.0.0.1:8000;
+    proxy_set_header Host $http_host;
+}</code></pre>
+<p>The <code>Host</code> line matters: without it, ravel refuses sign-ins and changes because they seem to come from another site. Set <code>RAVEL_WEB_URL</code> to your <code>https://</code> address so invite links use it.</p>
+
+<h2 id="trust">What to know before you share it</h2>
+<ul>
+  <li>Every job runs as the user who started ravel. Give power user rights only to people you'd let use that account.</li>
+  <li>Anyone with a terminal as that user can do everything an admin can.</li>
+  <li>Everyone signed in can see every job's command and log.</li>
+  <li>Jobs, accounts, logs and recipes are all in <code>~/.ravel</code>. That's the folder to back up; stop <code>ravel web</code> and the scheduler first.</li>
+</ul>

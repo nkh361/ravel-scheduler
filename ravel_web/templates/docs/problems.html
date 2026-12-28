@@ -1,0 +1,44 @@
+{% from "docs/_parts.html" import note %}
+<p class="lead">Messages in ravel say what happened and what to do next. This page is for when that isn't enough.</p>
+
+<h2 id="codes">You were given a code</h2>
+<p>A code such as <code>K7Q2MX</code> means ravel hit a problem it didn't expect. Give the code to your admin.</p>
+<p>Admins: search for it in <code>web.log</code>, in ravel's folder on the machine. The full error is next to it.</p>
+<pre><code>grep -A 40 K7Q2MX ~/.ravel/web.log</code></pre>
+<p>In PowerShell:</p>
+<pre><code>Select-String K7Q2MX ~\.ravel\web.log -Context 0,40</code></pre>
+
+<h2 id="logs">Where the logs are</h2>
+<div class="table"><table>
+  <thead><tr><th scope="col">In <code>~/.ravel</code></th><th scope="col">What's in it</th></tr></thead>
+  <tbody>
+    <tr><td><code>logs/&lt;job ID&gt;.log</code></td><td>What a job printed: the same as on its page.</td></tr>
+    <tr><td><code>web.log</code></td><td>Problems with the web pages, under their codes.</td></tr>
+    <tr><td><code>daemon.log</code></td><td>The scheduler: jobs that couldn't be started, and trouble reading the GPUs.</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="nothing-starts">Jobs wait and nothing starts</h2>
+<ol>
+  <li>Check that the scheduler is running, and start it if it isn't:
+    <pre><code>ravel daemon status
+ravel daemon start</code></pre>
+  </li>
+  <li>Check the GPUs with <code>nvidia-smi</code>. ravel uses a GPU only when it is less than 20% busy and less than 20% of its memory is in use. Programs outside ravel count too. <a href="/docs/command-line#settings">Two settings</a> change those numbers.</li>
+  <li>GPUs are free, but only one job runs? That's the normal setting. <a href="/docs/setup#how-many">Allow more at once</a>.</li>
+</ol>
+
+<h2 id="sign-in">Someone can't sign in</h2>
+<ul>
+  <li><strong>Forgotten password, or an expired link:</strong> run <code>ravel user reset-password</code> with their name, and send them the new link.</li>
+  <li><strong>"Paused":</strong> there were {{ max_failures }} wrong passwords in a row. Wait a minute.</li>
+  <li><strong>"ravel only accepts changes made from its own pages":</strong> the address in the browser isn't the one ravel sees. Behind a proxy, <a href="/docs/setup#https">pass on the Host header</a>.</li>
+  <li><strong>"This page is out of date":</strong> reload it. This happens after signing in again in another tab.</li>
+</ul>
+
+<h2 id="unreachable">The page won't open or stops updating</h2>
+<p>Check that <code>ravel web</code> is still running, and that the address and port are right. Jobs don't depend on it: they carry on while the web pages are down.</p>
+<p>If the pages are slow when many people follow logs, start it with <code>--threads 32</code>. Each open log uses one of the {{ threads }} it has by default.</p>
+
+<h2 id="restart">After the machine restarts</h2>
+<p>Start the scheduler and <code>ravel web</code> again. Waiting jobs carry on by themselves. Jobs that were running when the machine went down show as failed, so run those again.</p>

@@ -1,0 +1,52 @@
+{% from "docs/_parts.html" import note %}
+<p class="lead">A recipe turns a command into a form. You write it once as a small text file, and your team never has to see the command.</p>
+
+<h2 id="starters">Start from an example</h2>
+<p>On the machine ravel runs on:</p>
+<pre><code>ravel recipes init</code></pre>
+<p>This adds two working recipes to <code>~/.ravel/recipes</code>. It never changes files you already have. They show up under <strong>New job</strong> straight away.</p>
+<p>This is <code>feature-pipeline.yaml</code>. In your copy, the command and working folder are filled in for your machine.</p>
+<pre><code>{{ sample_recipe }}</code></pre>
+
+<h2 id="settings">The settings</h2>
+<div class="table"><table>
+  <thead><tr><th scope="col">Setting</th><th scope="col">What it does</th></tr></thead>
+  <tbody>
+    <tr><td><code>name</code></td><td>What people see in the list. Needed.</td></tr>
+    <tr><td><code>description</code></td><td>One line under the name. Say what it's for and how long it takes.</td></tr>
+    <tr><td><code>command</code></td><td>What runs. Each <code>{name}</code> is replaced by the field of that name. Needed.</td></tr>
+    <tr><td><code>working_dir</code></td><td>The folder it runs in: a full path, or one starting with <code>~</code>. Left out, it's the home folder of the user who runs ravel.</td></tr>
+    <tr><td><code>gpus</code></td><td>How many GPUs a job gets. Left out, it's 1.</td></tr>
+    <tr><td><code>time_limit</code></td><td>When to stop a job that's still running: <code>90s</code>, <code>30m</code>, <code>2h</code> or <code>1h 30m</code>. Left out, the form starts with {{ default_hours }} hours.</td></tr>
+    <tr><td><code>fields</code></td><td>The boxes on the form, in this order.</td></tr>
+  </tbody>
+</table></div>
+<p>People can change the GPUs and time limit under <strong>More options</strong>.</p>
+
+<h2 id="fields">The kinds of field</h2>
+<div class="table"><table>
+  <thead><tr><th scope="col"><code>type</code></th><th scope="col">Use it for</th><th scope="col">Its own settings</th></tr></thead>
+  <tbody>
+    <tr><td><code>number</code></td><td>Sizes, counts, seeds</td><td><code>min</code>, <code>max</code>, <code>whole: true</code> for no decimals</td></tr>
+    <tr><td><code>choice</code></td><td>Anything with a fixed list</td><td><code>choices</code>, needed</td></tr>
+    <tr><td><code>text</code></td><td>Names and notes</td><td><code>min_length</code>, <code>max_length</code></td></tr>
+    <tr><td><code>folder</code></td><td>Where to read or save files</td><td><code>within</code>, needed: the folders it must be inside</td></tr>
+  </tbody>
+</table></div>
+<p>Every field can also have a <code>label</code>, a line of <code>help</code> and a <code>default</code>. A field with no default has to be filled in.</p>
+
+<h2 id="your-own">Make your own</h2>
+<ol>
+  <li>Copy <code>feature-pipeline.yaml</code> to a new lowercase name in the same folder, such as <code>train-model.yaml</code>.</li>
+  <li>Change the name, description, command and working folder. Use the Python that has your packages.</li>
+  <li>Make one field for each thing people should choose. Leave everything else in the command.</li>
+  <li>Save it, then check it:</li>
+</ol>
+<pre><code>ravel recipes check
+ravel recipes try train-model rows=200</code></pre>
+<p><code>check</code> says what's wrong and where. <code>try</code> shows the exact command, without running it. There's no need to restart anything.</p>
+{% call note("A recipe with a mistake is left out until you fix it.") %}The others keep working. Admins see what's wrong at the top of the Jobs page.{% endcall %}
+
+<h2 id="safe">Why forms are safe to share</h2>
+<p>Each value goes to your program as one argument and never through a shell, so <code>; rm -rf ~</code> in a text box is just text. Numbers have to be in range, choices have to be on the list, and folders have to be inside <code>within</code>.</p>
+<p>What your own script does with a value is up to you. Don't pass it on to a shell there.</p>

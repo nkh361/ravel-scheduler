@@ -12,6 +12,7 @@ from typing import Mapping, Optional
 
 from . import explain, gpu_limits, history, procs, queue_order, runner
 from .store import (
+    MAX_WORKERS_META,
     CLI_OWNER,
     RAVEL_ACTOR,
     add_job,
@@ -26,6 +27,7 @@ from .store import (
     read_log_tail,
     requeue_unstarted_job,
     set_job_finished,
+    set_meta,
     set_job_pid,
     set_stopped_job_exit,
     try_claim_job,
@@ -120,6 +122,7 @@ def run_daemon_forever(poll_interval: float = 1.0) -> None:
         if job_ids:
             console.print(f"[yellow]Recovery: {kind} {', '.join(job_ids)}[/]")
     max_workers = _get_max_workers()
+    set_meta(MAX_WORKERS_META, str(max_workers))  # so pages can say why a job waits
     executor = ThreadPoolExecutor(max_workers=max_workers)
     active: set[Future] = set()
     next_purge = 0.0

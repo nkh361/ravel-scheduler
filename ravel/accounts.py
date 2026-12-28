@@ -25,10 +25,10 @@ POWER_USER = "power_user"
 MEMBER = "member"
 ROLES = (ADMIN, POWER_USER, MEMBER)
 ROLE_LABELS = {ADMIN: "Admin", POWER_USER: "Power user", MEMBER: "Member"}
-ROLE_DESCRIPTIONS = {
+ROLE_DESCRIPTIONS = {  # follow "you", on the invite page
     ADMIN: "can invite people, set limits and manage everyone's jobs",
-    POWER_USER: "can start recipes or type their own commands, and manage their own jobs",
-    MEMBER: "can start jobs from recipes and manage their own jobs",
+    POWER_USER: "can start recipes or type your own commands, and manage your own jobs",
+    MEMBER: "can start jobs from recipes and manage your own jobs",
 }
 
 INVITE = "invite"

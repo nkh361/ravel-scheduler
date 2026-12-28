@@ -1,0 +1,24 @@
+{% from "docs/_parts.html" import shot, note %}
+<p class="lead">Power users and admins can start a job from any command, without a recipe.</p>
+
+<h2 id="start">Start a command</h2>
+<ol>
+  <li>Press <strong>New job</strong>, then the <strong>Command</strong> tab.</li>
+  <li>Type the command, such as <code>python3 train.py --epochs 5</code>.</li>
+  <li>Set the working folder: where the command runs, such as <code>~/project</code>. It has to be on the machine ravel runs on, not on your laptop.</li>
+  <li>Check the GPUs and time limit under <strong>More options</strong>, then press <strong>Run</strong>.</li>
+</ol>
+{{ shot("command.png", "The Command tab with a command and a working folder filled in.") }}
+<p>No <strong>Command</strong> tab? Your account is a member account. Ask your admin to make you a power user.</p>
+
+<h2 id="no-shell">One command, no shell</h2>
+<p>ravel runs your command directly, not through a shell. Pipes (<code>|</code>), redirects (<code>&gt;</code>) and <code>&amp;&amp;</code> don't work. If you need them, put the steps in a script and run the script. Everything it prints is in the job's log anyway.</p>
+
+<h2 id="gpus">Which GPU it gets</h2>
+<p>ravel picks free GPUs and shows your job only those, through <code>CUDA_VISIBLE_DEVICES</code>. Inside your program they're always numbered from 0, so don't choose a GPU yourself.</p>
+
+<h2 id="account">Which account it runs as</h2>
+{% call note("Everyone's jobs run as the same user on the machine:") %}the one who started ravel. Your command can read and change any file that user can, so save your results in a folder of your own.{% endcall %}
+
+<h2 id="again">Running it often?</h2>
+<p>Ask an admin to make it a <a href="/docs/recipes">recipe</a>. Then everyone can start it, and nobody can mistype it.</p>

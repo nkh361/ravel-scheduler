@@ -1,0 +1,7 @@
+{% macro shot(file, alt, caption="") %}
+<figure>
+  <a href="{{ url_for('static', filename='docs/' ~ file) }}" aria-label="Open this picture full size"><img src="{{ url_for('static', filename='docs/' ~ file) }}" alt="{{ alt }}" /></a>
+  {% if caption %}<figcaption>{{ caption }}</figcaption>{% endif %}
+</figure>
+{% endmacro %}
+{% macro note(title) %}<aside class="note"><strong>{{ title }}</strong> {{ caller() }}</aside>{% endmacro %}
