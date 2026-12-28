@@ -1,0 +1,148 @@
+{# Stop, cancel, remove and restore from any page: the "stop this job?" question and the
+   toasts with Undo. Include it once, before the page's own script, then call
+   JobActions.run(job, action). Needs the csrf-token meta tag and the page's .button styles. #}
+<style>
+  #stop-dialog { color: var(--text); background: var(--panel); border: 1px solid var(--edge); border-radius: 14px; padding: 24px; max-width: 460px; }
+  #stop-dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+  #stop-dialog h2 { margin: 0; overflow-wrap: anywhere; }
+  #stop-dialog .choices { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0 0; }
+  .button.danger { border-color: var(--fail); }
+  #toasts { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 10; display: grid; gap: 10px; width: min(560px, calc(100vw - 28px)); }
+  .toast { position: relative; overflow: hidden; display: flex; align-items: center; justify-content: space-between; gap: 16px; background: #1f2837; border: 1px solid var(--edge); border-radius: 10px; padding: 10px 10px 10px 16px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); }
+  .toast.bad { border-color: var(--fail); }
+  .toast p { margin: 0; overflow-wrap: anywhere; }
+  .toast .time { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: var(--accent); transform-origin: left; animation: toast-time linear forwards; }
+  @keyframes toast-time { to { transform: scaleX(0); } }
+  @media (prefers-reduced-motion: reduce) { .toast .time { display: none; } }
+</style>
+
+<dialog id="stop-dialog" aria-labelledby="stop-title" aria-describedby="stop-text">
+  <h2 id="stop-title"></h2>
+  <p id="stop-text"></p>
+  <div class="choices">
+    <button type="button" class="button danger" id="stop-yes">Stop it</button>
+    <button type="button" class="button" id="stop-no" autofocus>Keep it running</button>
+  </div>
+</dialog>
+<div id="toasts" role="status"></div>
+
+<script>
+  const JobActions = (() => {
+    const UNDO_MS = {{ undo_seconds * 1000 }};
+    const MESSAGE_MS = 6000;
+    const ERROR_MS = 12000;
+    const CAN_RESTORE = {{ can_restore | tojson }};
+    const byId = (id) => document.getElementById(id);
+    const dialog = byId("stop-dialog");
+    let asking = null; // {job, options} while the question is open
+
+    // Names come from other actors: textContent only.
+    function toast(text, { bad = false, undo = null, focus = false } = {}) {
+      const box = document.createElement("div");
+      box.className = bad ? "toast bad" : "toast";
+      const words = document.createElement("p");
+      words.textContent = text;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "button";
+      button.textContent = undo ? "Undo" : "Dismiss";
+      box.append(words, button);
+      const lasts = undo ? UNDO_MS : bad ? ERROR_MS : MESSAGE_MS;
+      if (undo) {
+        const time = document.createElement("span");
+        time.className = "time";
+        time.style.animationDuration = `${lasts}ms`;
+        box.append(time);
+      }
+      const close = () => {
+        clearTimeout(timer);
+        const hadFocus = box.contains(document.activeElement);
+        box.remove();
+        const heading = document.querySelector("h1");
+        if (hadFocus && heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
+      };
+      const timer = setTimeout(close, lasts);
+      button.addEventListener("click", () => { close(); if (undo) undo(); });
+      byId("toasts").append(box); // earlier toasts stay, so no Undo is lost
+      if (focus) button.focus({ preventScroll: true });
+    }
+
+    async function send(job, action, options = {}) {
+      let failed = null;
+      try {
+        const response = await fetch(`/api/jobs/${encodeURIComponent(job.id)}/${action}`, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": document.querySelector('meta[name="csrf-token"]').content },
+          body: "{}",
+        });
+        if (response.status === 401) {
+          window.location = "/login?next=" + encodeURIComponent(window.location.pathname + window.location.search);
+          return;
+        }
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) failed = data.error || "That didn't work, and ravel didn't say why. Try again.";
+      } catch (e) {
+        failed = "ravel couldn't be reached, so it may not have worked. Check your connection and try again.";
+      }
+      if (failed) toast(failed, { bad: true });
+      else {
+        const undoWith = { cancel: "undo-cancel", remove: CAN_RESTORE ? "restore" : null }[action];
+        toast({
+          stop: `Stopped ${job.name}.`,
+          cancel: `Canceled ${job.name}.`,
+          "undo-cancel": `${job.name} is back in the queue.`,
+          remove: `Removed ${job.name} from the lists.${CAN_RESTORE ? "" : " An admin can restore it for {{ restore_days }} days."}`,
+          restore: `Restored ${job.name}.`,
+        }[action], {
+          undo: undoWith ? () => send(job, undoWith, { done: options.done }) : null,
+          focus: Boolean(undoWith && options.keyboard),
+        });
+      }
+      if (options.done) await options.done();
+    }
+
+    function describe(job) {
+      byId("stop-title").textContent = `Stop ${job.name}?`;
+      byId("stop-text").textContent =
+        `It has been running for ${job.running_for || "a moment"}.` +
+        (startedBy(job) ? ` ${startedBy(job)} started it.` : "") +
+        " Stopping can't be undone, and anything it hasn't saved is lost.";
+    }
+
+    // Say whose job it is when it isn't the reader's own.
+    function startedBy(job) {
+      const me = {{ (actor.username if actor else "") | tojson }};
+      if (!me || !job.owner || ["cli", "earlier jobs"].includes(job.owner)) return "";
+      return job.owner.toLowerCase() === me.toLowerCase() ? "" : job.owner;
+    }
+
+    byId("stop-no").addEventListener("click", () => dialog.close());
+    byId("stop-yes").addEventListener("click", () => {
+      const { job, options } = asking;
+      dialog.close();
+      send(job, "stop", options);
+    });
+    dialog.addEventListener("close", () => { asking = null; });
+
+    return {
+      /** Do an action, asking first only for stop. options: done() runs afterwards; keyboard moves focus to Undo. */
+      run(job, action, options = {}) {
+        if (action !== "stop") return send(job, action, options);
+        asking = { job, options };
+        describe(job);
+        dialog.showModal();
+        return Promise.resolve();
+      },
+      /** Tell it about a job's latest state, so an open question stays true. */
+      update(job) {
+        if (!asking || asking.job.id !== job.id) return;
+        if (job.status === "running") { asking.job = job; describe(job); return; }
+        dialog.close();
+        toast(`${job.name} has already ended, so there was nothing to stop.`);
+      },
+      /** A job that's gone: close any question about it. */
+      gone(id) { if (asking && asking.job.id === id) dialog.close(); },
+    };
+  })();
+</script>

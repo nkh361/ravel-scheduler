@@ -185,7 +185,7 @@ def undo_until(job: Dict) -> Optional[str]:
     if job.get("status") != "canceled" or not job.get("canceled_at"):
         return None
     until = datetime.fromisoformat(job["canceled_at"]) + timedelta(seconds=store.UNDO_CANCEL_SECONDS)
-    return until.isoformat(timespec="seconds") if until > datetime.now() else None
+    return until.isoformat(timespec="milliseconds") if until > datetime.now() else None
 
 
 def undo_cancel(job_id: str, actor: str) -> Outcome:

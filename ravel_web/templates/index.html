@@ -116,6 +116,9 @@
         max-width: 100%;
       }
 
+      .row-button { font-size: 14px; padding: 5px 14px; min-height: 36px; }
+      td.act { text-align: right; padding-right: 0; }
+
       /* The list */
       table { width: 100%; border-collapse: collapse; }
       th, td { text-align: left; vertical-align: top; padding: 12px 12px 12px 0; border-bottom: 1px solid var(--line); }
@@ -191,7 +194,7 @@
         <div id="list"{% if settings.tabs %} role="tabpanel" aria-labelledby="tab-mine"{% endif %}>
           <table id="table" hidden>
             <thead>
-              <tr><th scope="col">Job</th><th scope="col">Status</th><th scope="col">Started by</th><th scope="col">Added</th></tr>
+              <tr><th scope="col">Job</th><th scope="col">Status</th><th scope="col">Started by</th><th scope="col">Added</th><th scope="col"><span class="sr-only">Action</span></th></tr>
             </thead>
             <tbody id="rows"></tbody>
           </table>
@@ -210,9 +213,13 @@
       </section>
     </main>
 
+    {% include "_job_actions.html" %}
     <script>
       const SETTINGS = {{ settings | tojson }};
       const FILTERS = [["all", "All"], ["waiting", "Waiting"], ["running", "Running"], ["finished", "Finished"], ["failed", "Failed"], ["stopped", "Stopped"]];
+      if ({{ can_restore | tojson }}) FILTERS.push(["removed", "Removed"]);
+      const ACTIONS = { stop: "Stop", cancel: "Cancel", remove: "Remove", restore: "Restore" };
+      const SETTLE_MS = 500;
       const PAGE = 50;
       const MAX = 500;
       const POLL_MS = 3000;
@@ -222,7 +229,7 @@
 
       const $ = (id) => document.getElementById(id);
       const view = { who: SETTINGS.tabs ? "mine" : "everyone", show: "all", q: "", limit: PAGE };
-      const state = { seq: 0, timer: null, searchTimer: null, rows: new Map() };
+      const state = { seq: 0, timer: null, searchTimer: null, rows: new Map(), movedAt: 0 };
 
       // Names, commands and owners come from other actors: always textContent, never as HTML.
       function el(tag, attrs = {}, ...children) {
@@ -358,8 +365,21 @@
         const row = {
           link: el("a"), command: el("code", { class: "command" }), label: el("span", { class: "label" }),
           note: el("span", { class: "note" }), owner: el("td", { "data-name": "Started by" }), added: el("td", { "data-name": "Added" }),
+          button: el("button", { type: "button", class: "button row-button" }), job: null, changedAt: 0,
         };
-        row.node = el("tr", {}, el("td", { class: "job" }, row.link, row.command), el("td", {}, row.label, row.note), row.owner, row.added);
+        row.button.addEventListener("click", (event) => {
+          // The list updates by itself: ignore a click aimed at what was here a moment ago,
+          // and the second half of a double click. (detail is 0 for the keyboard.)
+          const settled = performance.now() - Math.max(row.changedAt, state.movedAt) > SETTLE_MS;
+          if (event.detail > 1 || (event.detail && !settled) || !row.job.action || row.button.disabled) return;
+          const action = row.job.action;
+          if (action !== "stop") row.button.disabled = true;
+          JobActions.run(row.job, action, {
+            keyboard: event.detail === 0,
+            done: async () => { await loadJobs(); row.button.disabled = false; },
+          });
+        });
+        row.node = el("tr", {}, el("td", { class: "job" }, row.link, row.command), el("td", {}, row.label, row.note), row.owner, row.added, el("td", { class: "act" }, row.button));
         return row;
       }
 
@@ -373,6 +393,15 @@
         setText(row.note, job.note);
         setText(row.owner, OWNERS[job.owner] || job.owner || "not recorded");
         setText(row.added, job.added);
+        if (!row.job || row.job.action !== job.action) {
+          row.changedAt = row.job ? performance.now() : 0;
+          row.button.hidden = !job.action;
+          row.button.textContent = ACTIONS[job.action] || "";
+          row.button.classList.toggle("danger", job.action === "stop");
+        }
+        if (job.action) row.button.setAttribute("aria-label", `${ACTIONS[job.action]} ${job.name}, job ${job.id}`);
+        row.job = job;
+        JobActions.update(job);
       }
 
       function renderJobs({ jobs, total }) {
@@ -386,6 +415,7 @@
         const order = [...rows.keys()].join();
         if (order !== [...state.rows.keys()].join()) {
           const focused = document.activeElement;
+          state.movedAt = performance.now();
           $("rows").replaceChildren(...[...rows.values()].map((row) => row.node));
           if (focused && focused !== document.activeElement && focused.isConnected) focused.focus({ preventScroll: true });
         }

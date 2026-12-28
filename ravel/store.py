@@ -49,6 +49,8 @@ CLI_OWNER = "cli"  # started from the CLI by an OS user with no ravel account
 EARLIER_JOBS_OWNER = "earlier jobs"  # created before ravel recorded owners
 # How long a cancel can be undone, and how long a removed job can be restored.
 UNDO_CANCEL_SECONDS = 10
+# The page shows Undo for all of that; a click at the last moment still has to get here.
+UNDO_CANCEL_SLACK_SECONDS = 0.9
 RESTORE_DAYS = 30
 
 # Final statuses: the job won't run (again). Only these can be removed.
@@ -564,7 +566,7 @@ def mark_blocked_jobs_due_to_failed_deps() -> int:
                        OR (dep.status = 'canceled' AND dep.canceled_at <= ?))
               )
             """,
-            (_seconds_ago(UNDO_CANCEL_SECONDS),),
+            (_undo_cancel_limit(),),
         )
     return result.rowcount
 
@@ -575,6 +577,13 @@ def _now() -> str:
 
 def _seconds_ago(seconds: float) -> str:
     return (datetime.now() - timedelta(seconds=seconds)).isoformat(timespec="seconds")
+
+
+def _undo_cancel_limit() -> str:
+    """Cancels up to this moment can't be undone any more. Precise, because
+    rounding to seconds could take one off the time an actor was promised."""
+    limit = datetime.now() - timedelta(seconds=UNDO_CANCEL_SECONDS + UNDO_CANCEL_SLACK_SECONDS)
+    return limit.isoformat(timespec="milliseconds")
 
 
 # --- Cancel, remove and restore (see ravel/actions.py) -----------------------
@@ -589,7 +598,7 @@ def cancel_waiting_job(job_id: str) -> bool:
             UPDATE jobs SET status = 'canceled', canceled_at = ?, finished_at = ?
             WHERE id = ? AND status IN ('queued', 'blocked') AND removed_at IS NULL
             """,
-            (_now(), _now(), job_id),
+            (datetime.now().isoformat(timespec="milliseconds"), _now(), job_id),
         )
     return result.rowcount == 1
 
@@ -602,7 +611,7 @@ def undo_cancel(job_id: str) -> bool:
             UPDATE jobs SET status = 'queued', canceled_at = NULL, finished_at = NULL
             WHERE id = ? AND status = 'canceled' AND canceled_at > ? AND removed_at IS NULL
             """,
-            (job_id, _seconds_ago(UNDO_CANCEL_SECONDS)),
+            (job_id, _undo_cancel_limit()),
         )
     return result.rowcount == 1
 
